@@ -1,0 +1,9 @@
+[package]
+name = "mtx-assets"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+include_dir.workspace = true

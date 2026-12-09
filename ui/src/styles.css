@@ -1,0 +1,36 @@
+/* Оформление редактора. Каркас окна стилизован в index.html до загрузки JS. */
+#editor .cm-editor {
+  height: 100%;
+  background: transparent;
+  color: inherit;
+}
+
+#editor .cm-editor.cm-focused { outline: none; }
+
+#editor .cm-scroller {
+  font-family: 'Iosevka', 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 15px;
+  line-height: 1.65;
+  padding: 32px 0 48px;
+}
+
+#editor .cm-content {
+  max-width: 46rem;
+  margin: 0 auto;
+  padding: 0 24px;
+  caret-color: #2f6feb;
+}
+
+#editor .cm-line { padding: 0; }
+
+#editor .cm-heading { font-family: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif; font-weight: 650; }
+#editor .cm-h1 { font-size: 1.9em; line-height: 1.25; padding-top: 0.2em; }
+#editor .cm-h2 { font-size: 1.5em; line-height: 1.3; padding-top: 0.15em; }
+#editor .cm-h3 { font-size: 1.25em; }
+#editor .cm-h4 { font-size: 1.1em; }
+#editor .cm-h5, #editor .cm-h6 { font-size: 1em; text-transform: uppercase; letter-spacing: 0.03em; }
+
+#editor .cm-mark-active { color: #9aa0a6; }
+#editor .cm-mark-code { background: rgba(120, 120, 120, 0.12); border-radius: 3px; }
+
+#editor .cm-selectionBackground { background: rgba(47, 111, 235, 0.18); }

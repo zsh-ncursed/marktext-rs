@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="ru">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>maektext-rs</title>
+    <!-- Каркас рисуется этим inline-стилем до загрузки JS (NFR-PERF-1: окно ≤ 300 мс). -->
+    <style>
+      :root { color-scheme: light dark; --bg: #fbfbfa; --fg: #1f2328; --bar: #f0f0ee; --line: #d8d8d4; --muted: #6b7280; }
+      @media (prefers-color-scheme: dark) {
+        :root { --bg: #1e1f22; --fg: #e6e6e6; --bar: #26272b; --line: #35363b; --muted: #9aa0a6; }
+      }
+      * { box-sizing: border-box; }
+      html, body { margin: 0; height: 100%; background: var(--bg); color: var(--fg); }
+      body { font: 14px/1.4 system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif; overflow: hidden; }
+      #shell { display: flex; flex-direction: column; height: 100%; }
+      #titlebar {
+        display: flex; align-items: center; gap: 8px; padding: 0 12px; height: 34px;
+        background: var(--bar); border-bottom: 1px solid var(--line); user-select: none; flex: 0 0 auto;
+      }
+      #doc-title { font-weight: 600; }
+      #status { margin-left: auto; color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+      #surface { flex: 1 1 auto; overflow: hidden; }
+      #editor { height: 100%; overflow: auto; }
+    </style>
+  </head>
+  <body>
+    <div id="shell">
+      <header id="titlebar">
+        <span id="doc-title">untitled.md</span>
+        <span id="status">запуск…</span>
+      </header>
+      <main id="surface"><div id="editor" aria-label="Редактор Markdown"></div></main>
+    </div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

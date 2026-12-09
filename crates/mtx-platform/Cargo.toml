@@ -1,0 +1,17 @@
+[package]
+name = "mtx-platform"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[[bin]]
+name = "maektext-rs"
+path = "src/main.rs"
+
+[dependencies]
+mtx-assets = { path = "../mtx-assets" }
+mtx-ipc = { path = "../mtx-ipc" }
+serde_json.workspace = true
+tao = "0.38"
+wry = "0.58"
