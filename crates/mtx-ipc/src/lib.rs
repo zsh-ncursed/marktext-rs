@@ -106,6 +106,10 @@ pub enum Kind {
         path: String,
         text: String,
     },
+    /// Результат замеров спайка (§9.2), пришедший из WebView.
+    BenchReport {
+        payload: Value,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -173,6 +177,9 @@ pub fn parse(raw: &str) -> Parsed {
                 }
             }
         }
+        "bench.report" => Kind::BenchReport {
+            payload: request.params.clone(),
+        },
         other => {
             return Parsed::Rejected(Reply::err(
                 id,

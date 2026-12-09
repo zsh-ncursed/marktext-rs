@@ -62,6 +62,17 @@ function boot(): void {
   const status = document.getElementById('status')
   if (!host) return
 
+  // Режим замеров: `?bench=1`. Модуль грузится динамически, чтобы его код
+  // не попадал в стартовый чанк (бюджет NFR-PERF-1).
+  if (new URLSearchParams(location.search).get('bench') === '1') {
+    void import('./bench').then(({ runBench }) => {
+      void runBench(host, payload => {
+        void send('bench.report', payload)
+      })
+    })
+    return
+  }
+
   let path: string | null = null
   let dirty = false
 

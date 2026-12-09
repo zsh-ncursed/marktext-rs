@@ -38,8 +38,15 @@ pub(crate) fn mark(label: &str) {
 fn main() -> wry::Result<()> {
     mark("process-start");
 
+    // `--bench` открывает страницу в режиме замеров §9.2 и закрывает окно,
+    // когда WebView пришлёт отчёт. Путь к файлу в этом режиме не читается.
+    let bench = std::env::args_os().any(|arg| arg == "--bench");
+
     // FR-FILE-1: путь из аргумента открывается сразу, без диалога.
-    let startup: Option<PathBuf> = std::env::args_os().nth(1).map(PathBuf::from);
+    let startup: Option<PathBuf> = std::env::args_os()
+        .skip(1)
+        .map(PathBuf::from)
+        .find(|path| path.as_os_str() != "--bench");
 
     let event_loop = EventLoop::new();
     let window = WindowBuilder::new()
@@ -90,8 +97,11 @@ fn main() -> wry::Result<()> {
                 Err(error) => eprintln!("[page] {}: {}", error.code, error.message),
             }
         })
-        .with_url("mtx://localhost/index.html");
-    mark("webview-configured");
+        .with_url(if bench {
+            "mtx://localhost/index.html?bench=1"
+        } else {
+            "mtx://localhost/index.html"
+        });
 
     // `build(&window)` wraps tao's X11 handle in a second GTK toplevel that never gets
     // mapped properly: the WebView reports its size but WebKit pauses compositing, so the

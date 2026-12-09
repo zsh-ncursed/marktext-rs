@@ -145,6 +145,18 @@ impl Host {
                 }
             }
             Kind::DocSave { path, text } => self.write(PathBuf::from(path), &text),
+            Kind::BenchReport { payload } => {
+                // Результат замеров печатается одной строкой, чтобы его можно было
+                // вычитать из stdout и разобрать в scripts/bench.sh.
+                println!(
+                    "[bench] {}",
+                    serde_json::to_string(&payload).unwrap_or_default()
+                );
+                use std::io::Write;
+                let _ = std::io::stdout().flush();
+                // Отчёт приходит один раз: в режиме замеров больше ждать нечего.
+                std::process::exit(0);
+            }
         };
         reply.id = id;
         reply

@@ -15,6 +15,11 @@ export interface EditorOptions {
    * которые иначе попадают в бюджет NFR-PERF-1.
    */
   deferLanguage?: boolean
+  /**
+   * Подключать WYSIWYG-декорации. Отключается только для диагностических
+   * замеров: так видно, сколько задержки ввода даёт перестройка набора.
+   */
+  decorations?: boolean
 }
 
 export interface EditorHandle {
@@ -23,7 +28,12 @@ export interface EditorHandle {
   languageReady: Promise<void>
 }
 
-export function createEditor({ parent, doc, deferLanguage = false }: EditorOptions): EditorHandle {
+export function createEditor({
+  parent,
+  doc,
+  deferLanguage = false,
+  decorations = true
+}: EditorOptions): EditorHandle {
   const language = new Compartment()
   const view = new EditorView({
     parent,
@@ -45,7 +55,8 @@ export function createEditor({ parent, doc, deferLanguage = false }: EditorOptio
   })
 
   const enableLanguage = (): void => {
-    view.dispatch({ effects: language.reconfigure([markdown(), liveMarkdown]) })
+    const extensions = decorations ? [markdown(), liveMarkdown] : [markdown()]
+    view.dispatch({ effects: language.reconfigure(extensions) })
     done()
   }
 
