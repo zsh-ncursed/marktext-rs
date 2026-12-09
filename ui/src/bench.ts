@@ -11,7 +11,7 @@
 import { redo, undo } from '@codemirror/commands'
 import { EditorState } from '@codemirror/state'
 import { createEditor } from './editor'
-import { buildDecorations } from './wysiwyg'
+import { buildDecorations, buildViewportDecorations } from './wysiwyg'
 
 type Report = (payload: Record<string, unknown>) => void
 
@@ -234,30 +234,44 @@ async function measureScroll(
   }
 }
 
-/** Декорации WYSIWYG на большом документе: стоимость построения набора. */
+/** Декорации WYSIWYG на большом документе: полный обход и видимая область. */
 function measureDecorations(
   view: ReturnType<typeof createEditor>['view'],
   repeats: number
 ): Record<string, unknown> {
-  const durations: number[] = []
-  let ranges = 0
-  for (let i = 0; i < repeats; i++) {
-    const started = now()
-    const set = buildDecorations(view.state)
-    durations.push(now() - started)
+  const countRanges = (set: ReturnType<typeof buildDecorations>): number => {
     let count = 0
     const iter = set.iter()
     while (iter.value) {
       count += 1
       iter.next()
     }
-    ranges = count
+    return count
   }
+
+  const fullDurations: number[] = []
+  let fullRanges = 0
+  for (let i = 0; i < repeats; i++) {
+    const started = now()
+    const set = buildDecorations(view.state)
+    fullDurations.push(now() - started)
+    fullRanges = countRanges(set)
+  }
+
+  const viewportDurations: number[] = []
+  let viewportRanges = 0
+  for (let i = 0; i < repeats; i++) {
+    const started = now()
+    const set = buildViewportDecorations(view)
+    viewportDurations.push(now() - started)
+    viewportRanges = countRanges(set)
+  }
+
   return {
     repeats,
-    ranges,
     docLines: view.state.doc.lines,
-    ms: stats(durations)
+    full: { ranges: fullRanges, ms: stats(fullDurations) },
+    viewport: { ranges: viewportRanges, ms: stats(viewportDurations) }
   }
 }
 

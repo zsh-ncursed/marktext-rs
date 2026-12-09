@@ -48,10 +48,11 @@ def show(label, value, budget=None, unit='мс'):
 
 print(f'\nпрогонов: {len(runs)}  ({out})')
 print('-' * 62)
-show('ввод, синхронная часть p95', med('input.sync'))
+show('ввод, синхронная часть p95', med('input.sync'), 16)
 show('  без декораций p95', med('inputBare.sync'))
 show('  базовый пустой кадр p95', med('frameBaseline'))
-show('декорации на 10k строк p95', med('decorations.ms'))
+show('декорации, полный обход p95', med('decorations.full.ms'))
+show('декорации, viewport p95', med('decorations.viewport.ms'))
 show('прокрутка, fps', med('scroll', 'fps'), 60, ' fps')
 print(f'{"открытие 5 МБ, всего":<34} {med("open5mb", "totalMs")}мс  (бюджет 3000)')
 u = runs[0]['undo']
