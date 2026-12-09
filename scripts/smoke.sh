@@ -11,7 +11,7 @@ cargo build --release --quiet
 
 log="$(mktemp)"
 trap 'rm -f "$log"' EXIT
-MTX_TRACE=1 timeout 20 ./target/release/maektext-rs >"$log" 2>&1 || true
+MTX_TRACE=1 timeout 20 ./target/release/marktext-rs >"$log" 2>&1 || true
 grep -E '^\[boot\]|^\[ipc\]' "$log" || { echo 'метки старта не найдены:' >&2; cat "$log" >&2; exit 1; }
 
 # Страница обязана дойти до состояния «редактор готов»: без app-ready спайк бесполезен.

@@ -1,4 +1,4 @@
-# Техническое задание: MarkText → `maektext-rs`
+# Техническое задание: MarkText → `marktext-rs`
 
 Переписывание редактора Markdown **Mark Text** на Rust
 
@@ -9,7 +9,7 @@
 | Дата | 2026-12-10 |
 | Статус | На согласовании |
 | Архитектурный вариант | A — Rust-ядро + TypeScript-UI во WebView (ADR-001, §5.1) |
-| Репозиторий | `maektext-rs` (локальный, не связан с upstream) |
+| Репозиторий | `marktext-rs` (локальный, не связан с upstream) |
 | Upstream (только референс) | <https://github.com/marktext/marktext>, MIT |
 | Базовый коммит анализа | ветка `develop`, версия `0.25.0-dev` |
 
@@ -19,11 +19,11 @@
 
 ### 1.1. Полное наименование
 
-Программное обеспечение «`maektext-rs` — кроссплатформенный WYSIWYG-редактор Markdown с ядром на Rust».
+Программное обеспечение «`marktext-rs` — кроссплатформенный WYSIWYG-редактор Markdown с ядром на Rust».
 
 ### 1.2. Основание
 
-Для репозитория `maektext-rs` требуется собственная реализация редактора Markdown, функционально совместимая с Mark Text, но на современном нативном стеке.
+Для репозитория `marktext-rs` требуется собственная реализация редактора Markdown, функционально совместимая с Mark Text, но на современном нативном стеке.
 
 Практическое основание — поведение текущего приложения на TypeScript/Electron: **долгий запуск** (замеры в §2.5: ≈2,2–3,4 с от старта процесса до готового окна, из них ≈1,1–2,0 с — разбор и исполнение стартового чанка JS размером 6,8 МБ), высокое потребление памяти и целый браузерный рантайм в дистрибутиве. Требование: ядро переносится на Rust, интерфейс остаётся на TypeScript, а старт укладывается в бюджет NFR-PERF-1 (§6.1).
 
@@ -293,7 +293,7 @@ renderer (Vue, 1 процесс на окно)
 
 ### 4.14. CLI
 
-`maektext [файл|папка] [--help] [--version]`. Поведение shell-обёрток (Linux/macOS) — открытие в уже работающем экземпляре.
+`marktext [файл|папка] [--help] [--version]`. Поведение shell-обёрток (Linux/macOS) — открытие в уже работающем экземпляре.
 
 ---
 
@@ -341,7 +341,7 @@ renderer (Vue, 1 процесс на окно)
 ### 5.3. Структура проекта
 
 ```
-maektext-rs/
+marktext-rs/
 ├── Cargo.toml                 # workspace
 ├── rustfmt.toml, clippy.toml, deny.toml, rust-toolchain.toml
 ├── crates/
@@ -515,7 +515,7 @@ Toast-уведомления об ошибках (сохранение, эксп
 
 ### 7.10. CLI и file-association
 
-`maektext file.md`, `maektext folder/`, `--new`, `--version`, `--help`; открытие в существующем экземпляре.
+`marktext file.md`, `marktext folder/`, `--new`, `--version`, `--help`; открытие в существующем экземпляре.
 
 ### 7.11. Системный трей и уведомления ОС
 
@@ -678,12 +678,12 @@ Toast-уведомления об ошибках (сохранение, эксп
 
 | Путь | Содержимое | Совместимость |
 | --- | --- | --- |
-| `<config>/maektext-rs/preferences.json` | Настройки (единый источник истины — Rust-ядро, фронтенд получает снимок) | Новый формат с миграцией из `preference.json`, имена ключей сохраняются |
-| `<config>/maektext-rs/keybindings.json` | Пользовательские клавиши | Совместим с форматом Mark Text |
-| `<data>/maektext-rs/state/application-state.json` | Окна, вкладки, раскладка | Только чтение `application-state.json` Mark Text для миграции |
-| `<data>/maektext-rs/recovery/<win>/<doc>.json` | Несохранённые буферы | Аналогично |
-| `<data>/maektext-rs/cache/diagrams/<hash>.svg` | Кэш отрендеренных диаграмм (`source+theme`) | Сбрасывается при смене темы |
-| `<data>/maektext-rs/logs/<YYYYMM>/` | Логи | — |
+| `<config>/marktext-rs/preferences.json` | Настройки (единый источник истины — Rust-ядро, фронтенд получает снимок) | Новый формат с миграцией из `preference.json`, имена ключей сохраняются |
+| `<config>/marktext-rs/keybindings.json` | Пользовательские клавиши | Совместим с форматом Mark Text |
+| `<data>/marktext-rs/state/application-state.json` | Окна, вкладки, раскладка | Только чтение `application-state.json` Mark Text для миграции |
+| `<data>/marktext-rs/recovery/<win>/<doc>.json` | Несохранённые буферы | Аналогично |
+| `<data>/marktext-rs/cache/diagrams/<hash>.svg` | Кэш отрендеренных диаграмм (`source+theme`) | Сбрасывается при смене темы |
+| `<data>/marktext-rs/logs/<YYYYMM>/` | Логи | — |
 
 ### E. Перечень экранов
 

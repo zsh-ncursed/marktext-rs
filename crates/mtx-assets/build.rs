@@ -15,7 +15,7 @@ fn main() {
     } else {
         fs::write(
             out.join("index.html"),
-            "<!doctype html><meta charset=\"utf-8\"><title>maektext-rs</title>\
+            "<!doctype html><meta charset=\"utf-8\"><title>marktext-rs</title>\
              <body style=\"font:14px system-ui;padding:24px\">UI не собрана.
              Выполните <code>pnpm --dir ui build</code> и пересоберите проект.</body>",
         )

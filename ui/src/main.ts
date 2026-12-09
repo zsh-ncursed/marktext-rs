@@ -1,25 +1,37 @@
 import './styles.css'
 
-import { createEditor } from './editor'
+import { createEditor, type EditorHandle } from './editor'
 import { LatencyMeter } from './latency'
+
+interface Reply {
+  id: number
+  ok?: Record<string, unknown>
+  error?: { code: string; message: string }
+}
+
+interface EventMessage {
+  event: string
+  payload: Record<string, unknown>
+}
 
 declare global {
   interface Window {
     ipc?: { postMessage(message: string): void }
-    __mtx_receive?: (reply: unknown) => void
+    __mtx_receive?: (message: unknown) => void
   }
 }
 
 const SAMPLE = [
-  '# maektext-rs',
+  '# marktext-rs',
   '',
-  'Спайк этапа 0: **Rust-ядро** и **TypeScript-интерфейс** во системном WebView.',
+  'Спайк этапа 0: **Rust-ядро** и **TypeScript-интерфейс** в системном WebView.',
   '',
   '## Что уже работает',
   '',
   '- окно открывается до загрузки JS (каркас в HTML);',
   '- редактор CodeMirror 6 с *живой* разметкой;',
-  '- IPC-конверт `{ id, method, params }` между UI и Rust.',
+  '- IPC-конверт `{ id, method, params }` между UI и Rust;',
+  '- `Ctrl+O` — открыть файл, `Ctrl+S` — сохранить, `Ctrl+Shift+S` — сохранить как.',
   '',
   '> Задержка ввода измеряется от нажатия клавиши до кадра.',
   '',
@@ -30,9 +42,19 @@ const SAMPLE = [
 ].join('\n')
 
 let nextId = 1
+const pending = new Map<number, (reply: Reply) => void>()
 
-function send(method: string, params: Record<string, unknown> = {}): void {
-  window.ipc?.postMessage(JSON.stringify({ id: nextId++, method, params }))
+function send(method: string, params: Record<string, unknown> = {}): Promise<Reply> {
+  const id = nextId++
+  return new Promise(resolve => {
+    pending.set(id, resolve)
+    window.ipc?.postMessage(JSON.stringify({ id, method, params }))
+  })
+}
+
+function describe(reply: Reply): string {
+  if (reply.error) return `${reply.error.code}: ${reply.error.message}`
+  return ''
 }
 
 function boot(): void {
@@ -40,29 +62,117 @@ function boot(): void {
   const status = document.getElementById('status')
   if (!host) return
 
-  createEditor({ parent: host, doc: SAMPLE })
+  let path: string | null = null
+  let dirty = false
 
+  const editor: EditorHandle = createEditor({ parent: host, doc: SAMPLE, deferLanguage: true })
   const meter = new LatencyMeter()
+
+  const basename = (value: string): string => value.split('/').pop() ?? value
+
+  const showStatus = (note: string): void => {
+    if (!status) return
+    const name = path ? basename(path) : 'без имени'
+    const mark = dirty ? ' •' : ''
+    const { p95, count } = meter.summary()
+    const latency = count > 0 ? ` · ввод p95 ${p95.toFixed(1)} мс` : ''
+    status.textContent = `${name}${mark} · ${note}${latency}`
+  }
+
+  const setDocument = (text: string, nextPath: string | null): void => {
+    const view = editor.view
+    view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: text } })
+    path = nextPath
+    dirty = false
+    showStatus('открыт')
+  }
+
+  const openDocument = async (): Promise<void> => {
+    const reply = await send('doc.open')
+    if (reply.error) {
+      if (reply.error.code !== 'CANCELLED') showStatus(describe(reply))
+      return
+    }
+    setDocument(String(reply.ok?.text ?? ''), String(reply.ok?.path ?? ''))
+  }
+
+  const saveDocument = async (saveAs: boolean): Promise<void> => {
+    const text = editor.view.state.doc.toString()
+    const reply = path && !saveAs
+      ? await send('doc.save', { path, text })
+      : await send('doc.saveAs', { text })
+    if (reply.error) {
+      if (reply.error.code !== 'CANCELLED') showStatus(describe(reply))
+      return
+    }
+    path = String(reply.ok?.path ?? path ?? '')
+    dirty = false
+    showStatus('сохранён')
+  }
+
+  window.addEventListener(
+    'keydown',
+    event => {
+      if (!(event.ctrlKey || event.metaKey) || event.altKey) return
+      const key = event.key.toLowerCase()
+      if (key === 'o') {
+        event.preventDefault()
+        void openDocument()
+      } else if (key === 's') {
+        event.preventDefault()
+        void saveDocument(event.shiftKey)
+      }
+    },
+    { capture: true }
+  )
+
+  editor.view.dom.addEventListener('keydown', () => {
+    if (!dirty) {
+      dirty = true
+      showStatus('изменён')
+    }
+  })
+
   window.addEventListener(
     'keydown',
     () => {
       const start = performance.now()
       requestAnimationFrame(() => {
         meter.record(performance.now() - start)
-        if (status) {
-          const { p50, p95, count } = meter.summary()
-          status.textContent = `ввод p50 ${p50.toFixed(1)} мс · p95 ${p95.toFixed(1)} мс · n=${count}`
-        }
+        if (!dirty) showStatus('ввод')
       })
     },
     { capture: true }
   )
 
-  window.__mtx_receive = reply => {
-    if (status && typeof reply === 'object' && reply !== null && 'error' in reply) {
-      status.textContent = 'ошибка IPC'
+  let startupDelivered = false
+  let startupBuffer: EventMessage[] = []
+
+  const onKernelEvent = (event: string, payload: Record<string, unknown>): void => {
+    if (event !== 'doc.opened') return
+    if (!startupDelivered) {
+      // Ядро отдаёт открытый файл сразу после загрузки страницы — это может случиться
+      // раньше, чем редактор закончит инициализацию, поэтому событие ждёт в буфере.
+      startupBuffer.push({ event, payload })
+      return
+    }
+    setDocument(String(payload.text ?? ''), String(payload.path ?? ''))
+  }
+
+  window.__mtx_receive = message => {
+    const envelope = message as Reply & Partial<EventMessage>
+    if ('event' in envelope && typeof envelope.event === 'string') {
+      onKernelEvent(envelope.event, envelope.payload ?? {})
+      return
+    }
+    const waiter = pending.get(envelope.id)
+    if (waiter) {
+      pending.delete(envelope.id)
+      waiter(envelope as Reply)
     }
   }
+
+  showStatus('готов')
 
   // Первый кадр подтверждает, что WebView действительно рисует. Если окно
   // перекрыто или свёрнуто, WebKit душит requestAnimationFrame, поэтому
@@ -72,11 +182,16 @@ function boot(): void {
     if (signalled) return
     signalled = true
     const rendererMs = Math.round(performance.now())
-    if (status) status.textContent = `готово за ${rendererMs} мс · ввод p95 —`
-    send('app.ready', { rendererMs })
+    void send('app.ready', { rendererMs })
+    void editor.languageReady.then(() => {
+      void send('app.languageReady', { rendererMs: Math.round(performance.now()) })
+    })
   }
   requestAnimationFrame(() => requestAnimationFrame(signalReady))
   window.setTimeout(signalReady, 250)
+
+  startupDelivered = true
+  for (const buffered of startupBuffer.splice(0)) onKernelEvent(buffered.event, buffered.payload)
 }
 
 if (document.readyState === 'loading') {

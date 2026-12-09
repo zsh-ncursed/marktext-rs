@@ -1,6 +1,7 @@
 import { history, historyKeymap } from '@codemirror/commands'
-import { markdown } from '@codemirror/lang-markdown'
 import { defaultKeymap } from '@codemirror/commands'
+import { markdown } from '@codemirror/lang-markdown'
+import { Compartment, EditorState } from '@codemirror/state'
 import { EditorView, drawSelection, keymap } from '@codemirror/view'
 
 import { liveMarkdown } from './wysiwyg'
@@ -8,19 +9,55 @@ import { liveMarkdown } from './wysiwyg'
 export interface EditorOptions {
   parent: HTMLElement
   doc: string
+  /**
+   * Отложить разбор Markdown до простоя. Редактор принимает ввод сразу, подсветка
+   * приходит следующим кадром: разбор 10 000 строк на старте — это ~150–250 мс,
+   * которые иначе попадают в бюджет NFR-PERF-1.
+   */
+  deferLanguage?: boolean
 }
 
-export function createEditor({ parent, doc }: EditorOptions): EditorView {
-  return new EditorView({
+export interface EditorHandle {
+  view: EditorView
+  /** Когда подсветка подключилась (для меток спайка). */
+  languageReady: Promise<void>
+}
+
+export function createEditor({ parent, doc, deferLanguage = false }: EditorOptions): EditorHandle {
+  const language = new Compartment()
+  const view = new EditorView({
     parent,
-    doc,
-    extensions: [
-      markdown(),
-      history(),
-      drawSelection(),
-      EditorView.lineWrapping,
-      keymap.of([...defaultKeymap, ...historyKeymap]),
-      liveMarkdown
-    ]
+    state: EditorState.create({
+      doc,
+      extensions: [
+        language.of([]),
+        history(),
+        drawSelection(),
+        EditorView.lineWrapping,
+        keymap.of([...defaultKeymap, ...historyKeymap])
+      ]
+    })
   })
+
+  let done: () => void = () => undefined
+  const languageReady = new Promise<void>(resolve => {
+    done = resolve
+  })
+
+  const enableLanguage = (): void => {
+    view.dispatch({ effects: language.reconfigure([markdown(), liveMarkdown]) })
+    done()
+  }
+
+  if (deferLanguage) {
+    // requestIdleCallback есть не во всех WebView; таймер — достаточный запасной путь.
+    const schedule = (globalThis as { requestIdleCallback?: (cb: () => void) => void })
+      .requestIdleCallback
+    if (typeof schedule === 'function') schedule(enableLanguage)
+    else window.setTimeout(enableLanguage, 0)
+  } else {
+    enableLanguage()
+  }
+
+  return { view, languageReady }
 }

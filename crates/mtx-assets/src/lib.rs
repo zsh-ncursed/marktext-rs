@@ -15,7 +15,10 @@ pub fn resolve(path: &str) -> Option<Asset> {
     let rel = path.trim_start_matches('/');
     let rel = if rel.is_empty() { "index.html" } else { rel };
     let file = DIST.get_file(rel)?;
-    Some(Asset { mime: mime_for(rel), body: file.contents() })
+    Some(Asset {
+        mime: mime_for(rel),
+        body: file.contents(),
+    })
 }
 
 fn mime_for(path: &str) -> &'static str {

@@ -22,7 +22,7 @@
 pnpm --dir ui install     # один раз
 pnpm --dir ui build       # ui/dist, его встраивает build.rs
 cargo build --release
-MTX_TRACE=1 ./target/release/maektext-rs
+MTX_TRACE=1 ./target/release/marktext-rs
 ```
 
 `MTX_TRACE=1` печатает метки старта в stderr:

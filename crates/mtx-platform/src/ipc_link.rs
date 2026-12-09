@@ -1,35 +1,25 @@
-//! Bridge between the WebView message handler and the typed IPC envelope.
+//! Мост между обработчиком сообщений WebView и типизированным протоколом.
 
-use std::cell::RefCell;
-use std::rc::Rc;
+use mtx_ipc::Parsed;
 
-use wry::WebView;
+use crate::host::Host;
 
-pub fn on_message(request: &wry::http::Request<String>, target: &Rc<RefCell<Option<WebView>>>) {
+pub fn on_message(raw: &str, host: &Host) {
     if std::env::var_os("MTX_TRACE").is_some() {
-        let body = request.body();
-        let shown: String = body.chars().take(240).collect();
+        let shown: String = raw.chars().take(240).collect();
         eprintln!("[ipc] <- {shown}");
     }
-    let (reply, event) = mtx_ipc::dispatch(request.body());
 
-    if let Some(event) = event {
-        match event {
-            mtx_ipc::Event::AppReady { renderer_ms } => {
-                super::mark("app-ready");
-                eprintln!("[boot] renderer-ready {renderer_ms}");
-            }
-            mtx_ipc::Event::Ping => {}
-        }
-    }
+    let reply = match mtx_ipc::parse(raw) {
+        Parsed::Command(command) => host.handle(command),
+        Parsed::Rejected(reply) => reply,
+    };
 
-    let webview = target.borrow();
-    let Some(webview) = webview.as_ref() else {
+    let Ok(payload) = serde_json::to_string(&reply) else {
+        eprintln!("[ipc] ответ не сериализуется");
         return;
     };
-    let payload = serde_json::to_string(&reply).expect("reply is serializable");
-    let script = format!("window.__mtx_receive && window.__mtx_receive({payload});");
-    if let Err(error) = webview.evaluate_script(&script) {
-        eprintln!("[ipc] failed to deliver reply: {error}");
-    }
+    host.evaluate(&format!(
+        "window.__mtx_receive && window.__mtx_receive({payload});"
+    ));
 }

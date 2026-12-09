@@ -6,7 +6,7 @@ license.workspace = true
 publish = false
 
 [[bin]]
-name = "maektext-rs"
+name = "marktext-rs"
 path = "src/main.rs"
 
 [dependencies]
@@ -15,3 +15,4 @@ mtx-ipc = { path = "../mtx-ipc" }
 serde_json.workspace = true
 tao = "0.38"
 wry = "0.58"
+gtk = "0.19"

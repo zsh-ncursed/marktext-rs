@@ -1162,6 +1162,7 @@ dependencies = [
 name = "mtx-platform"
 version = "0.1.0"
 dependencies = [
+ "gtk",
  "mtx-assets",
  "mtx-ipc",
  "serde_json",

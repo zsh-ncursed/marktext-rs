@@ -1,5 +1,5 @@
 {
-  "name": "maektext-ui",
+  "name": "marktext-ui",
   "private": true,
   "version": "0.1.0",
   "type": "module",
@@ -19,6 +19,8 @@
     "@lezer/markdown": "^1.4.0"
   },
   "devDependencies": {
+    "esbuild": "^0.28.2",
+    "jsdom": "^31.0.1",
     "typescript": "^5.7.0",
     "vite": "^7.0.0",
     "vitest": "^3.0.0"
