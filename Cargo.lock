@@ -1210,14 +1210,14 @@ dependencies = [
 
 [[package]]
 name = "mtx-assets"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "include_dir",
 ]
 
 [[package]]
 name = "mtx-ipc"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "serde",
  "serde_json",
@@ -1225,7 +1225,7 @@ dependencies = [
 
 [[package]]
 name = "mtx-platform"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "gtk",
  "mtx-assets",
