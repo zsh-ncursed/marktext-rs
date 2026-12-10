@@ -157,7 +157,6 @@ jobs:
           git diff --check
 
       - name: Опубликовать в AUR
-        continue-on-error: true
         env:
           AUR_SSH_PRIVATE_KEY: ${{ secrets.AUR_SSH_PRIVATE_KEY }}
           VERSION: ${{ needs.publish.outputs.version }}
