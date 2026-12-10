@@ -23,7 +23,9 @@
 ускорения объявлены в `muda` и работают, пока фокус в окне.
 
 Файлы из аргументов командной строки открываются каждый в своей вкладке:
-`marktext-rs a.md b.md`. Есть `--help`/`-h` и `--version`/`-V`; служебные
+`marktext-rs a.md b.md`. Второй запуск с файлами передаёт их уже работающему окну через сокет
+`$XDG_RUNTIME_DIR/marktext-rs.sock` (или `/tmp/marktext-rs-<uid>.sock`) и
+завершается, не создавая второе окно. Есть `--help`/`-h` и `--version`/`-V`; служебные
 режимы `--bench`, `--pastecheck`, `--imecheck` описаны в `docs/BENCH.md` и `docs/IME.md`.
 
 Снимок вкладок пишется в `~/.config/marktext-rs/session.json` через 1,2 с после

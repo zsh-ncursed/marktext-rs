@@ -8,6 +8,7 @@ mod ipc_link;
 mod menu;
 mod protocol;
 mod session;
+mod single;
 mod state;
 
 use std::cell::RefCell;
@@ -24,6 +25,8 @@ use tao::event_loop::{ControlFlow, EventLoopBuilder};
 /// Событие цикла, приходящее не от окна: клик по пункту нативного меню.
 pub(crate) enum UserEvent {
     Menu(String),
+    /// Пути, переданные вторым запуском работающему экземпляру.
+    Open(Vec<PathBuf>),
     Quit,
 }
 use tao::platform::unix::WindowExtUnix;
@@ -90,9 +93,15 @@ fn main() -> wry::Result<()> {
         .filter(|path| !path.to_string_lossy().starts_with("--"))
         .collect();
 
+    // §7.10: файл из второго запуска открывается вкладкой в уже работающем окне.
+    if !startup.is_empty() && single::forward(&startup) {
+        return Ok(());
+    }
+
     let mut loop_builder = EventLoopBuilder::<UserEvent>::with_user_event();
     let event_loop = loop_builder.build();
     let proxy = event_loop.create_proxy();
+    single::listen(proxy.clone());
     let saved = geometry::load();
     let mut builder = WindowBuilder::new()
         .with_title("marktext-rs")
@@ -206,6 +215,25 @@ fn main() -> wry::Result<()> {
         *control_flow = ControlFlow::Wait;
         match event {
             TaoEvent::UserEvent(UserEvent::Menu(id)) => host.dispatch(&id),
+            TaoEvent::UserEvent(UserEvent::Open(paths)) => {
+                for path in paths {
+                    match files::read_text(&path) {
+                        Ok(text) => {
+                            eprintln!(
+                                "[doc] открыт из второго запуска: {} ({} символов)",
+                                path.display(),
+                                text.chars().count()
+                            );
+                            host.push(&Event::document_opened(
+                                &path.display().to_string(),
+                                text,
+                                "second-instance",
+                            ));
+                        }
+                        Err(error) => eprintln!("[doc] {}: {}", error.code, error.message),
+                    }
+                }
+            }
             TaoEvent::UserEvent(UserEvent::Quit) => {
                 geometry::save(&window);
                 *control_flow = ControlFlow::Exit;
