@@ -27,12 +27,13 @@ Electron и Node.js в стеке нет: оболочка (tao + wry) — то�
 скачивается готовый бинарник (отдельным файлом или в архиве вместе с `.desktop`,
 иконкой и лицензией), компилировать ничего не нужно.
 
-Для Arch Linux подготовлен AUR-пакет `marktext-rs-bin` (файлы — в
-[`packaging/aur`](packaging/aur)). После публикации в AUR:
+Для Arch Linux пакет опубликован в AUR:
 
 ```bash
 yay -S marktext-rs-bin
 ```
+
+Исходники пакета — в [`packaging/aur`](packaging/aur).
 
 ## Сборка и запуск
 
