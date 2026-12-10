@@ -43,6 +43,19 @@ pub(crate) fn mark(label: &str) {
     }
 }
 
+fn print_usage() {
+    println!(
+        "marktext-rs {} — редактор Markdown\n\n\
+         Использование: marktext-rs [ФАЙЛ…]\n\n\
+         Файлы открываются вкладками. Окно и позиция восстанавливаются\n\
+         из ~/.config/marktext-rs/window.json.\n\n\
+         Параметры:\n  \
+         -h, --help      эта справка\n  \
+         -V, --version   версия\n",
+        env!("CARGO_PKG_VERSION")
+    );
+}
+
 fn main() -> wry::Result<()> {
     mark("process-start");
 
@@ -56,6 +69,14 @@ fn main() -> wry::Result<()> {
             Some("--bench") => bench = true,
             Some("--pastecheck") => pastecheck = true,
             Some("--imecheck") => imecheck = true,
+            Some("--version") | Some("-V") => {
+                println!("marktext-rs {}", env!("CARGO_PKG_VERSION"));
+                return Ok(());
+            }
+            Some("--help") | Some("-h") => {
+                print_usage();
+                return Ok(());
+            }
             _ => {}
         }
     }
