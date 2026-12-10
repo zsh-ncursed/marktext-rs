@@ -32,8 +32,16 @@ jobs:
         run: pnpm --dir ui install --frozen-lockfile
       - name: Типы интерфейса
         run: pnpm --dir ui typecheck
+      - name: Тесты интерфейса
+        run: pnpm --dir ui test
       - name: Сборка интерфейса
         run: pnpm --dir ui build
+      - name: Метаданные AUR
+        run: |
+          version="$(sed -n "s/^pkgver=\(.*\)$/\1/p" packaging/aur/PKGBUILD)"
+          sha="$(sed -n "s/^sha256sums_x86_64=('\(.*\)')$/\1/p" packaging/aur/PKGBUILD)"
+          packaging/aur/render.sh "$version" "$sha"
+          git diff --exit-code -- packaging/aur/PKGBUILD packaging/aur/.SRCINFO
       - name: Формат Rust
         run: cargo fmt --all --check
       - name: Clippy
