@@ -271,6 +271,8 @@ impl Host {
                 Reply::ok(id, json!({ "title": name }))
             }
             Kind::AppQuit => {
+                // Штатный выход: снимок больше не нужен.
+                crate::session::clear();
                 let _ = self.proxy.send_event(crate::UserEvent::Quit);
                 Reply::ok(id, json!({}))
             }
@@ -296,6 +298,10 @@ impl Host {
                 }
                 Reply::ok(id, json!({}))
             }
+            Kind::SessionSave { payload } => match crate::session::save(&payload) {
+                Ok(()) => Reply::ok(id, json!({})),
+                Err(reply) => reply,
+            },
             Kind::BenchReport { payload } => {
                 // Результат замеров печатается одной строкой, чтобы его можно было
                 // вычитать из stdout и разобрать в scripts/bench.sh.

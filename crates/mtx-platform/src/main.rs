@@ -7,6 +7,7 @@ mod host;
 mod ipc_link;
 mod menu;
 mod protocol;
+mod session;
 mod state;
 
 use std::cell::RefCell;
@@ -113,6 +114,10 @@ fn main() -> wry::Result<()> {
     }
     mark("window-built");
 
+    // A6: снимок прошлой сессии читается до загрузки страницы и ставится в очередь
+    // раньше файлов из аргументов, чтобы они стали активной вкладкой.
+    let recovered = session::load();
+
     let slot: Rc<RefCell<Option<wry::WebView>>> = Rc::new(RefCell::new(None));
     let host = Rc::new(Host::new(
         Rc::clone(&slot),
@@ -134,6 +139,10 @@ fn main() -> wry::Result<()> {
             eprintln!("[page] {label} {url}");
             if !finished {
                 return;
+            }
+            if let Some(snapshot) = &recovered {
+                eprintln!("[session] восстановление вкладок");
+                load_host.push(&Event::session_restore(snapshot.clone()));
             }
             // Событие открытия ставится в очередь до готовности интерфейса:
             // `app.ready` из UI доставит его, когда приёмник уже определён.

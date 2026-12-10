@@ -78,6 +78,14 @@ impl Event {
 
     /// Команда из нативного меню или акселератора: интерфейс исполняет её,
     /// если она меняет буфер, иначе действует через IPC.
+    /// Снимок вкладок, восстановленный ядром после аварийного завершения.
+    pub fn session_restore(payload: Value) -> Self {
+        Self {
+            event: "session.restore",
+            payload,
+        }
+    }
+
     pub fn command_execute(id: &str) -> Self {
         Self {
             event: "command.execute",
@@ -145,6 +153,10 @@ pub enum Kind {
     /// Диагностическая строка интерфейса в журнал ядра (`MTX_TRACE=1`).
     UiLog {
         message: String,
+    },
+    /// Снимок вкладок для восстановления после аварийного завершения.
+    SessionSave {
+        payload: Value,
     },
     /// Результат замеров спайка (§9.2), пришедший из WebView.
     BenchReport {
@@ -281,6 +293,9 @@ pub fn parse(raw: &str) -> Parsed {
                 return Parsed::Rejected(reply);
             }
         },
+        "session.save" => Kind::SessionSave {
+            payload: request.params.clone(),
+        },
         "bench.report" => Kind::BenchReport {
             payload: request.params.clone(),
         },
@@ -343,6 +358,19 @@ mod tests {
             panic!("ожидалась команда");
         };
         assert_eq!(command.kind, Kind::UiPrefsGet);
+    }
+
+    #[test]
+    fn parses_session_snapshot() {
+        let Parsed::Command(command) = parse(
+            r#"{"id":5,"method":"session.save","params":{"tabs":[{"text":"a"}],"active":0}}"#,
+        ) else {
+            panic!("ожидалась команда");
+        };
+        match command.kind {
+            Kind::SessionSave { payload } => assert_eq!(payload["active"], 0),
+            other => panic!("не тот вид: {other:?}"),
+        }
     }
 
     #[test]

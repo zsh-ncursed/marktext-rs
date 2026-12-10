@@ -156,7 +156,7 @@ function boot(): void {
   const meter = new LatencyMeter()
 
   // Стартовая вкладка показывает пример; первый открытый файл занимает её место.
-  const initialDocument = createTabState(SAMPLE, { onChange: () => { if (active) markDirty(active) } })
+  const initialDocument = createTabState(SAMPLE, { onChange: () => { if (active) markDirty(active); scheduleSessionSave() } })
   const initial: Tab = {
     id: nextId++,
     path: null,
@@ -368,6 +368,7 @@ function boot(): void {
     updateTitle()
     showStatus(tab.sourceMode ? 'исходник' : 'готов')
     editor.view.focus()
+    scheduleSessionSave()
   }
 
   const markDirty = (tab: Tab): void => {
@@ -387,6 +388,32 @@ function boot(): void {
     active.scrollTop = editor.view.scrollDOM.scrollTop
   }
 
+  let sessionTimer: number | null = null
+
+  /** Снимок всех вкладок: после аварии ядро вернёт его при следующем запуске. */
+  const sessionSnapshot = (): Record<string, unknown> => {
+    rememberActive()
+    return {
+      active: active ? tabs.indexOf(active) : 0,
+      tabs: tabs.map(tab => ({
+        path: tab.path,
+        name: tab.name,
+        text: tab.state.doc.toString(),
+        dirty: tab.dirty,
+        pinned: tab.pinned,
+        sourceMode: tab.sourceMode
+      }))
+    }
+  }
+
+  const scheduleSessionSave = (): void => {
+    if (sessionTimer !== null) window.clearTimeout(sessionTimer)
+    sessionTimer = window.setTimeout(() => {
+      sessionTimer = null
+      void send('session.save', sessionSnapshot())
+    }, 1200)
+  }
+
   const addTab = (options: { text?: string; path?: string | null; name?: string }): Tab => {
     const path = options.path ?? null
     const tab: Tab = {
@@ -402,7 +429,7 @@ function boot(): void {
       initial: false
     }
     const document = createTabState(options.text ?? '', {
-      onChange: () => markDirty(tab)
+      onChange: () => { markDirty(tab); scheduleSessionSave() }
     })
     tab.state = document.state
     tab.decorations = document.decorations
@@ -415,6 +442,7 @@ function boot(): void {
     updateTitle()
     showStatus('новая вкладка')
     editor.view.focus()
+    scheduleSessionSave()
     return tab
   }
 
@@ -899,9 +927,42 @@ function boot(): void {
     if (prefs.tabs === false) document.body.classList.add('tabs-hidden')
   })
 
+  const restoreSession = (payload: Record<string, unknown>): void => {
+    const items = Array.isArray(payload.tabs) ? payload.tabs as Array<Record<string, unknown>> : []
+    if (items.length === 0) return
+    tabs.length = 0
+    active = null
+    for (const item of items) {
+      const tab = addTab({
+        text: String(item.text ?? ''),
+        path: typeof item.path === 'string' ? item.path : null,
+        name: String(item.name ?? 'Без имени')
+      })
+      tab.dirty = Boolean(item.dirty)
+      tab.pinned = Boolean(item.pinned)
+      tab.sourceMode = Boolean(item.sourceMode)
+      tab.initial = false
+    }
+    const index = Number(payload.active ?? 0)
+    const target = tabs[Number.isInteger(index) && index >= 0 && index < tabs.length ? index : 0]
+    tabDrag = null
+    if (target && target !== active) {
+      switchTo(target)
+    } else {
+      renderTabs()
+      updateTitle()
+    }
+    showStatus('восстановлено')
+    scheduleSessionSave()
+  }
+
   const onKernelEvent = (event: string, payload: Record<string, unknown>): void => {
     if (event === 'command.execute') {
       dispatchCommand(String(payload.id ?? ''))
+      return
+    }
+    if (event === 'session.restore') {
+      restoreSession(payload)
       return
     }
     if (event !== 'doc.opened') return
@@ -910,7 +971,7 @@ function boot(): void {
     if (focusExisting(path)) return
     const replacement = tabs.length === 1 && tabs[0].initial && !tabs[0].dirty
     if (replacement) {
-      const document = createTabState(text, { onChange: () => { if (active) markDirty(active) } })
+      const document = createTabState(text, { onChange: () => { if (active) markDirty(active); scheduleSessionSave() } })
       const tab = tabs[0]
       tab.path = path
       tab.name = basename(path)
