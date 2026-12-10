@@ -40,13 +40,21 @@ fn main() -> wry::Result<()> {
 
     // `--bench` открывает страницу в режиме замеров §9.2 и закрывает окно,
     // когда WebView пришлёт отчёт. Путь к файлу в этом режиме не читается.
-    let bench = std::env::args_os().any(|arg| arg == "--bench");
+    let mut bench = false;
+    let mut pastecheck = false;
+    for arg in std::env::args_os().skip(1) {
+        match arg.to_str() {
+            Some("--bench") => bench = true,
+            Some("--pastecheck") => pastecheck = true,
+            _ => {}
+        }
+    }
 
     // FR-FILE-1: путь из аргумента открывается сразу, без диалога.
-    let startup: Option<PathBuf> = std::env::args_os()
-        .skip(1)
-        .map(PathBuf::from)
-        .find(|path| path.as_os_str() != "--bench");
+    let startup: Option<PathBuf> = std::env::args_os().skip(1).map(PathBuf::from).find(|path| {
+        let name = path.to_string_lossy();
+        !name.starts_with("--")
+    });
 
     let event_loop = EventLoop::new();
     let window = WindowBuilder::new()
@@ -99,6 +107,8 @@ fn main() -> wry::Result<()> {
         })
         .with_url(if bench {
             "mtx://localhost/index.html?bench=1"
+        } else if pastecheck {
+            "mtx://localhost/index.html?pastecheck=1"
         } else {
             "mtx://localhost/index.html"
         });

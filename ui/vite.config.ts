@@ -12,8 +12,14 @@ export default defineConfig({
     rollupOptions: {
       output: {
         // The editor is the only heavy dependency of the start path; keep it in one chunk
-        // and everything lazily loaded (diagrams, math) out of the boot chunk.
-        manualChunks: id => (id.includes('node_modules') ? 'editor' : undefined)
+        // and everything lazily loaded (diagrams, math, paste conversion) out of the
+        // boot chunk. turndown is used only when HTML is pasted, so it gets its own
+        // chunk instead of riding along with CodeMirror.
+        manualChunks: id => {
+          if (!id.includes('node_modules')) return undefined
+          if (id.includes('turndown')) return 'paste'
+          return 'editor'
+        }
       }
     }
   }

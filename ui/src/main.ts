@@ -73,6 +73,24 @@ function boot(): void {
     return
   }
 
+  // Проверка вставки в живом WebView: `?pastecheck=1`.
+  if (new URLSearchParams(location.search).get('pastecheck') === '1') {
+    void import('./pastecheck')
+      .then(({ runPasteCheck }) => {
+        void runPasteCheck(host, payload => {
+          void send('bench.report', payload)
+        })
+      })
+      .catch((error: unknown) => {
+        // Без этого исключение в динамическом чанке теряется: отчёт просто не
+        // приходит, и причина не видна.
+        void send('bench.report', {
+          error: error instanceof Error ? `${error.name}: ${error.message}` : String(error)
+        })
+      })
+    return
+  }
+
   let path: string | null = null
   let dirty = false
 
