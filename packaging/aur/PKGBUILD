@@ -11,7 +11,7 @@ provides=('marktext-rs=0.1.0')
 conflicts=('marktext-rs')
 options=(!strip !debug)
 source_x86_64=("marktext-rs-0.1.0-x86_64.tar.gz::https://github.com/zsh-ncursed/marktext-rs/releases/download/v0.1.0/marktext-rs-0.1.0-x86_64.tar.gz")
-sha256sums_x86_64=('2fc3367ca0ca8a565d9591530e9a5462b215b764cd9c9f6fb6bcfe673978c25f')
+sha256sums_x86_64=('ebb0da1081afed363c2294c58524373615f5e96c16e5f7d96e1551107bee0b56')
 
 package() {
   install -Dm755 "$srcdir/marktext-rs-0.1.0-x86_64/marktext-rs" \
