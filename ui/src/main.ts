@@ -192,6 +192,23 @@ function boot(): void {
     void send('window.title', { name: displayName(active), dirty: active.dirty })
   }
 
+  interface TabDrag {
+    tab: Tab
+    x: number
+    y: number
+    moved: boolean
+  }
+
+  let tabDrag: TabDrag | null = null
+  let dropTabId: number | null = null
+
+  const moveTab = (from: number, to: number): void => {
+    if (from === to || from < 0 || to < 0) return
+    const [tab] = tabs.splice(from, 1)
+    tabs.splice(to, 0, tab)
+    renderTabs()
+  }
+
   const renderTabs = (): void => {
     if (!tabsEl) return
     tabsEl.replaceChildren()
@@ -204,6 +221,7 @@ function boot(): void {
       el.className = classes.join(' ')
       el.setAttribute('role', 'tab')
       el.setAttribute('aria-selected', tab === active ? 'true' : 'false')
+      el.dataset.tabId = String(tab.id)
       el.title = tab.path ?? displayName(tab)
       if (tab.pinned) {
         const pin = document.createElement('span')
@@ -234,12 +252,14 @@ function boot(): void {
           if (!tab.pinned) void closeTab(tab)
         } else if (event.button === 0) {
           switchTo(tab)
+          tabDrag = { tab, x: event.clientX, y: event.clientY, moved: false }
         }
       })
       el.addEventListener('contextmenu', event => {
         event.preventDefault()
         openTabMenu(tab, event.clientX, event.clientY)
       })
+
       el.append(dot, name, close)
       tabsEl.append(el)
     }
@@ -786,6 +806,48 @@ function boot(): void {
   document.addEventListener('mousedown', event => {
     const target = event.target as Node | null
     if (tabMenu && !tabMenu.hidden && target && !tabMenu.contains(target)) hideTabMenu()
+  })
+
+  const dropTarget = (x: number, y: number): Tab | null => {
+    const element = document.elementFromPoint(x, y)?.closest<HTMLElement>('.tab')
+    const id = Number(element?.dataset.tabId)
+    return tabs.find(tab => tab.id === id) ?? null
+  }
+
+  const clearDropTarget = (): void => {
+    dropTabId = null
+    tabsEl?.querySelectorAll('.drop-target').forEach(node => node.classList.remove('drop-target'))
+  }
+
+  document.addEventListener('mousemove', event => {
+    if (!tabDrag) return
+    if (!tabDrag.moved && Math.hypot(event.clientX - tabDrag.x, event.clientY - tabDrag.y) < 5) return
+    tabDrag.moved = true
+    document.body.classList.add('tab-dragging')
+    const target = dropTarget(event.clientX, event.clientY)
+    if (!target || target.pinned !== tabDrag.tab.pinned) {
+      clearDropTarget()
+      return
+    }
+    if (dropTabId === target.id) return
+    clearDropTarget()
+    dropTabId = target.id
+    tabsEl?.querySelector(`[data-tab-id="${target.id}"]`)?.classList.add('drop-target')
+  })
+
+  document.addEventListener('mouseup', event => {
+    if (!tabDrag) return
+    const drag = tabDrag
+    tabDrag = null
+    document.body.classList.remove('tab-dragging')
+    if (!drag.moved) {
+      clearDropTarget()
+      return
+    }
+    const target = dropTarget(event.clientX, event.clientY)
+    clearDropTarget()
+    if (!target || target.pinned !== drag.tab.pinned) return
+    moveTab(tabs.indexOf(drag.tab), tabs.indexOf(target))
   })
   document.addEventListener('keydown', event => {
     if (event.key === 'Escape' && tabMenu && !tabMenu.hidden) {
