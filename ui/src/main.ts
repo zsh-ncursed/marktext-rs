@@ -187,6 +187,15 @@ function boot(): void {
     status.textContent = `${displayName(active)}${mark} · ${note}${latency}`
   }
 
+  const applyTheme = (theme: string): void => {
+    if (theme === 'system') delete document.documentElement.dataset.theme
+    else document.documentElement.dataset.theme = theme
+  }
+
+  const savePrefs = (patch: { theme?: string; tabs?: boolean }): void => {
+    void send('ui.prefs.set', patch)
+  }
+
   const updateTitle = (): void => {
     if (!active) return
     void send('window.title', { name: displayName(active), dirty: active.dirty })
@@ -740,10 +749,11 @@ function boot(): void {
       case 'view.source': toggleSource(); break
       case 'view.tabs':
         document.body.classList.toggle('tabs-hidden')
+        savePrefs({ tabs: !document.body.classList.contains('tabs-hidden') })
         break
-      case 'theme.light': document.documentElement.dataset.theme = 'light'; break
-      case 'theme.dark': document.documentElement.dataset.theme = 'dark'; break
-      case 'theme.system': delete document.documentElement.dataset.theme; break
+      case 'theme.light': applyTheme('light'); savePrefs({ theme: 'light' }); break
+      case 'theme.dark': applyTheme('dark'); savePrefs({ theme: 'dark' }); break
+      case 'theme.system': applyTheme('system'); savePrefs({ theme: 'system' }); break
       case 'window.close': void requestCloseWindow(); break
       default: log(`неизвестная команда: ${id}`)
     }
@@ -882,6 +892,12 @@ function boot(): void {
   document.getElementById('win-min')?.addEventListener('click', () => void send('window.minimize'))
   document.getElementById('win-max')?.addEventListener('click', () => void send('window.toggleMaximize'))
   document.getElementById('win-close')?.addEventListener('click', () => { void requestCloseWindow() })
+
+  void send('ui.prefs.get').then(reply => {
+    const prefs = (reply.ok ?? {}) as { theme?: string | null; tabs?: boolean | null }
+    if (prefs.theme) applyTheme(prefs.theme)
+    if (prefs.tabs === false) document.body.classList.add('tabs-hidden')
+  })
 
   const onKernelEvent = (event: string, payload: Record<string, unknown>): void => {
     if (event === 'command.execute') {

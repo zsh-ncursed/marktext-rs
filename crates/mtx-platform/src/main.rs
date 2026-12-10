@@ -7,6 +7,7 @@ mod host;
 mod ipc_link;
 mod menu;
 mod protocol;
+mod state;
 
 use std::cell::RefCell;
 use std::path::PathBuf;

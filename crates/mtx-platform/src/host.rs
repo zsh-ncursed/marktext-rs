@@ -18,6 +18,7 @@ use crate::{dialog, files, mark};
 pub struct Host {
     pub webview: Rc<RefCell<Option<WebView>>>,
     pub window: gtk::ApplicationWindow,
+    prefs: RefCell<crate::state::Prefs>,
     /// Страница загрузилась и `window.__mtx_receive` уже определён.
     document_ready: Cell<bool>,
     queue: RefCell<Vec<String>>,
@@ -33,6 +34,7 @@ impl Host {
         Self {
             webview,
             window,
+            prefs: RefCell::new(crate::state::load()),
             document_ready: Cell::new(false),
             queue: RefCell::new(Vec::new()),
             proxy,
@@ -273,6 +275,21 @@ impl Host {
                 Reply::ok(id, json!({}))
             }
             Kind::CloseDecision { message } => self.close_decision(&message),
+            Kind::UiPrefsGet => {
+                let prefs = self.prefs.borrow();
+                Reply::ok(id, json!({ "theme": prefs.theme, "tabs": prefs.tabs }))
+            }
+            Kind::UiPrefsSet { theme, tabs } => {
+                let mut prefs = self.prefs.borrow_mut();
+                if theme.is_some() {
+                    prefs.theme = theme;
+                }
+                if tabs.is_some() {
+                    prefs.tabs = tabs;
+                }
+                crate::state::save(&prefs);
+                Reply::ok(id, json!({}))
+            }
             Kind::UiLog { message } => {
                 if std::env::var_os("MTX_TRACE").is_some() {
                     eprintln!("[ui] {message}");
