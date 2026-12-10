@@ -30,6 +30,13 @@ const MARK_CLASSES: Record<string, string> = {
 
 const HEADING_RE = /^(?:ATX|Setext)Heading([1-6])$/
 
+/**
+ * Режим построения декораций. `full` — рабочий. Остальные нужны только замерам:
+ * они по одному убирают подозреваемых в стоимости раскладки, чтобы понять, что
+ * именно даёт 6 мс сверх «голого» редактора (docs/BENCH.md, §9.2 п.1).
+ */
+export type DecorationMode = 'full' | 'no-headings' | 'no-replace' | 'none'
+
 export interface DocRange {
   from: number
   to: number
@@ -40,11 +47,18 @@ export interface DocRange {
  * Обход `syntaxTree` ограничен диапазоном, поэтому стоимость пропорциональна
  * числу видимых строк, а не размеру файла.
  */
-export function buildDecorations(state: EditorState, range?: DocRange): DecorationSet {
+export function buildDecorations(
+  state: EditorState,
+  range?: DocRange,
+  mode: DecorationMode = 'full'
+): DecorationSet {
   const cursorLine = state.doc.lineAt(state.selection.main.head).number
   const ranges: Range<Decoration>[] = []
   const from = range ? range.from : 0
   const to = range ? range.to : state.doc.length
+
+  // `none` — контрольная точка: тот же редактор и та же разметка, но без декораций.
+  if (mode === 'none') return Decoration.none
 
   syntaxTree(state).iterate({
     from,
@@ -52,6 +66,7 @@ export function buildDecorations(state: EditorState, range?: DocRange): Decorati
     enter: node => {
       const heading = HEADING_RE.exec(node.name)
       if (heading) {
+        if (mode === 'no-headings') return
         const level = heading[1]
         const line = state.doc.lineAt(node.from)
         ranges.push(Decoration.line({ class: `cm-heading cm-h${level}` }).range(line.from))
@@ -65,6 +80,10 @@ export function buildDecorations(state: EditorState, range?: DocRange): Decorati
       const line = state.doc.lineAt(node.from)
       if (line.number === cursorLine) {
         ranges.push(Decoration.mark({ class: `${className} cm-mark-active` }).range(node.from, node.to))
+      } else if (mode === 'no-replace') {
+        // Маркер остаётся в раскладке: так видно, сколько стоит именно скрытие
+        // через `replace`, а не сама разметка.
+        ranges.push(Decoration.mark({ class: className }).range(node.from, node.to))
       } else {
         ranges.push(Decoration.replace({ class: className }).range(node.from, node.to))
       }
@@ -86,23 +105,32 @@ export function viewportRange(view: EditorView): DocRange {
 }
 
 /** Декорации для текущей видимой области — то, что реально рисуется. */
-export function buildViewportDecorations(view: EditorView): DecorationSet {
-  return buildDecorations(view.state, viewportRange(view))
+export function buildViewportDecorations(
+  view: EditorView,
+  mode: DecorationMode = 'full'
+): DecorationSet {
+  return buildDecorations(view.state, viewportRange(view), mode)
 }
 
-export const liveMarkdown = ViewPlugin.fromClass(
-  class {
-    decorations: DecorationSet
+/** Плагин декораций для заданного режима. */
+export function createLiveMarkdown(mode: DecorationMode = 'full') {
+  return ViewPlugin.fromClass(
+    class {
+      decorations: DecorationSet
 
-    constructor(view: EditorView) {
-      this.decorations = buildViewportDecorations(view)
-    }
-
-    update(update: ViewUpdate) {
-      if (update.docChanged || update.selectionSet || update.viewportChanged) {
-        this.decorations = buildViewportDecorations(update.view)
+      constructor(view: EditorView) {
+        this.decorations = buildViewportDecorations(view, mode)
       }
-    }
-  },
-  { decorations: plugin => plugin.decorations }
-)
+
+      update(update: ViewUpdate) {
+        if (update.docChanged || update.selectionSet || update.viewportChanged) {
+          this.decorations = buildViewportDecorations(update.view, mode)
+        }
+      }
+    },
+    { decorations: plugin => plugin.decorations }
+  )
+}
+
+/** Рабочий режим: то, что подключается в приложении. */
+export const liveMarkdown = createLiveMarkdown('full')

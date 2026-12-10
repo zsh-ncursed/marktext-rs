@@ -11,7 +11,7 @@
 import { redo, undo } from '@codemirror/commands'
 import { EditorState } from '@codemirror/state'
 import { createEditor } from './editor'
-import { buildDecorations, buildViewportDecorations } from './wysiwyg'
+import { buildDecorations, buildViewportDecorations, type DecorationMode } from './wysiwyg'
 
 type Report = (payload: Record<string, unknown>) => void
 
@@ -108,6 +108,68 @@ async function measureInputBare(
   const view = createEditor({ parent, doc, deferLanguage: false, decorations: false }).view
   await nextFrame()
   const times = await measureInput(view, samples)
+  view.destroy()
+  return times
+}
+
+/**
+ * Задержка ввода в заданном режиме декораций. Сравнение режимов показывает,
+ * какая часть разметки оплачивает раскладку: заголовки (`line`-декорации меняют
+ * высоту строк) или скрытие маркеров (`replace` меняет ширину).
+ */
+async function measureInputMode(
+  parent: HTMLElement,
+  doc: string,
+  samples: number,
+  mode: DecorationMode
+): Promise<{ toFrame: number[]; sync: number[] }> {
+  const view = createEditor({ parent, doc, deferLanguage: false, decorationMode: mode }).view
+  await nextFrame()
+  const times = await measureInput(view, samples)
+  view.destroy()
+  return times
+}
+
+/**
+ * Чистая синхронная работа CM6 на keystroke, без ожидания кадра.
+ *
+ * Предыдущая методика (`measureInput`) ждала `requestAnimationFrame` после каждой
+ * правки, и в результат попадал период кадра (16,7 мс на 60 Гц) плюс джиттер
+ * композитора. Разброс между прогонами доходил до 10 мс — больше, чем эффект,
+ * который надо измерить. Здесь кадры не ждутся: меряется только то, что делает
+ * сам редактор, а это единственная часть, которой мы управляем.
+ */
+function measureInputSyncOnly(
+  view: ReturnType<typeof createEditor>['view'],
+  samples: number
+): number[] {
+  const times: number[] = []
+  let pos = view.state.doc.length
+  view.dispatch({ selection: { anchor: pos } })
+
+  for (let i = 0; i < samples; i++) {
+    const started = now()
+    view.dispatch({
+      changes: { from: pos, insert: 'a' },
+      selection: { anchor: pos + 1 },
+      userEvent: 'input.type'
+    })
+    times.push(now() - started)
+    pos += 1
+  }
+  return times
+}
+
+/** То же в заданном режиме декораций, на свежем редакторе. */
+async function measureSyncMode(
+  parent: HTMLElement,
+  doc: string,
+  samples: number,
+  mode: DecorationMode
+): Promise<number[]> {
+  const view = createEditor({ parent, doc, deferLanguage: false, decorationMode: mode }).view
+  await nextFrame()
+  const times = measureInputSyncOnly(view, samples)
   view.destroy()
   return times
 }
@@ -293,6 +355,8 @@ export async function runBench(host: HTMLElement, report: Report): Promise<void>
 
     const withDeco = await measureInput(editor.view, 600)
     const bare = await measureInputBare(host, doc, 600)
+    const noHeadings = await measureInputMode(host, doc, 600, 'no-headings')
+    const noReplace = await measureInputMode(host, doc, 600, 'no-replace')
     const frameBase = await measureFrameBaseline(200)
 
     result.frameBaseline = stats(frameBase)
@@ -303,6 +367,16 @@ export async function runBench(host: HTMLElement, report: Report): Promise<void>
     result.inputBare = {
       toFrame: stats(bare.toFrame),
       sync: stats(bare.sync)
+    }
+    result.inputNoHeadings = { sync: stats(noHeadings.sync) }
+    result.inputNoReplace = { sync: stats(noReplace.sync) }
+
+    // Чистая синхронная работа: без ожидания кадров, поэтому без их джиттера.
+    result.syncOnly = {
+      full: stats(measureInputSyncOnly(editor.view, 2000)),
+      bare: stats(await measureSyncMode(host, doc, 2000, 'none')),
+      noHeadings: stats(await measureSyncMode(host, doc, 2000, 'no-headings')),
+      noReplace: stats(await measureSyncMode(host, doc, 2000, 'no-replace'))
     }
     result.decorations = measureDecorations(editor.view, 5)
     result.scroll = await measureScroll(editor.view, 3000)

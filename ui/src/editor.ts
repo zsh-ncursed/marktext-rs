@@ -4,7 +4,7 @@ import { markdown } from '@codemirror/lang-markdown'
 import { Compartment, EditorState } from '@codemirror/state'
 import { EditorView, drawSelection, keymap } from '@codemirror/view'
 
-import { liveMarkdown } from './wysiwyg'
+import { createLiveMarkdown, type DecorationMode } from './wysiwyg'
 
 export interface EditorOptions {
   parent: HTMLElement
@@ -20,6 +20,11 @@ export interface EditorOptions {
    * замеров: так видно, сколько задержки ввода даёт перестройка набора.
    */
   decorations?: boolean
+  /**
+   * Режим декораций для диагностики: `full` — рабочий, остальные убирают по
+   * одному подозреваемому (заголовки, скрытие маркеров).
+   */
+  decorationMode?: DecorationMode
 }
 
 export interface EditorHandle {
@@ -32,7 +37,8 @@ export function createEditor({
   parent,
   doc,
   deferLanguage = false,
-  decorations = true
+  decorations = true,
+  decorationMode = 'full'
 }: EditorOptions): EditorHandle {
   const language = new Compartment()
   const view = new EditorView({
@@ -55,7 +61,7 @@ export function createEditor({
   })
 
   const enableLanguage = (): void => {
-    const extensions = decorations ? [markdown(), liveMarkdown] : [markdown()]
+    const extensions = decorations ? [markdown(), createLiveMarkdown(decorationMode)] : [markdown()]
     view.dispatch({ effects: language.reconfigure(extensions) })
     done()
   }
