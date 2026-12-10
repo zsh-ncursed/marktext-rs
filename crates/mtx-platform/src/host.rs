@@ -165,9 +165,6 @@ impl Host {
         match id {
             "help.about" => self.about(),
             "window.minimize" => self.window.iconify(),
-            "app.quit" => {
-                let _ = self.proxy.send_event(crate::UserEvent::Quit);
-            }
             // Всё, что меняет буфер или вкладки, исполняет интерфейс.
             other => {
                 self.push(&Event::command_execute(other));
@@ -264,7 +261,10 @@ impl Host {
                 self.set_title(&name, dirty);
                 Reply::ok(id, json!({ "title": name }))
             }
-            Kind::AppQuit => std::process::exit(0),
+            Kind::AppQuit => {
+                let _ = self.proxy.send_event(crate::UserEvent::Quit);
+                Reply::ok(id, json!({}))
+            }
             Kind::CloseDecision { message } => self.close_decision(&message),
             Kind::UiLog { message } => {
                 if std::env::var_os("MTX_TRACE").is_some() {

@@ -22,10 +22,11 @@ fn dialog(
 ) -> FileChooserDialog {
     let dialog = FileChooserDialog::builder()
         .title(title)
-        .parent(parent)
         .action(action)
         .modal(true)
         .build();
+    dialog.set_transient_for(Some(parent));
+    dialog.set_destroy_with_parent(true);
     dialog.add_button("Отмена", ResponseType::Cancel);
     dialog.add_button(accept, ResponseType::Accept);
     dialog.set_default_response(ResponseType::Accept);
