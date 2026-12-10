@@ -10,6 +10,7 @@ mod protocol;
 mod session;
 mod single;
 mod state;
+mod webkit;
 
 use std::cell::RefCell;
 use std::path::PathBuf;
@@ -63,6 +64,12 @@ fn print_usage() {
 
 fn main() -> wry::Result<()> {
     mark("process-start");
+
+    // Должно случиться до первого обращения к WebKit: он читает переменную
+    // один раз при инициализации GTK.
+    if webkit::disable_dmabuf_on_x11() {
+        mark("dmabuf-disabled");
+    }
 
     // `--bench` открывает страницу в режиме замеров §9.2 и закрывает окно,
     // когда WebView пришлёт отчёт. Путь к файлу в этом режиме не читается.
