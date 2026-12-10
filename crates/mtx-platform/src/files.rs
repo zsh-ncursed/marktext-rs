@@ -101,6 +101,45 @@ pub fn rename(path: &Path, name: &str) -> Result<PathBuf, FileError> {
     Ok(target)
 }
 
+/// Приводит аргумент командной строки к пути: рабочие столы передают файлы
+/// в виде `file://`-URL (`%u` у Thunar и Exo), а также путями (`%f`).
+///
+/// Проценты раскрываются как в URL, но только для локальных путей: имя файла
+/// с буквальным `%20` сохраняется.
+pub fn arg_path(raw: &std::ffi::OsStr) -> PathBuf {
+    let Some(text) = raw.to_str() else {
+        return PathBuf::from(raw);
+    };
+    let Some(rest) = text.strip_prefix("file://") else {
+        return PathBuf::from(text);
+    };
+    let rest = rest
+        .split(['?', '#'])
+        .next()
+        .unwrap_or_default()
+        .trim_start_matches("localhost");
+    PathBuf::from(percent_decode(rest))
+}
+
+fn percent_decode(text: &str) -> String {
+    let bytes = text.as_bytes();
+    let mut out: Vec<u8> = Vec::with_capacity(bytes.len());
+    let mut index = 0;
+    while index < bytes.len() {
+        if bytes[index] == b'%' && index + 2 < bytes.len() {
+            let digits = std::str::from_utf8(&bytes[index + 1..index + 3]).unwrap_or_default();
+            if let Ok(byte) = u8::from_str_radix(digits, 16) {
+                out.push(byte);
+                index += 3;
+                continue;
+            }
+        }
+        out.push(bytes[index]);
+        index += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
 /// Открывает каталог файла в системном менеджере (Linux: `xdg-open`).
 pub fn reveal(path: &Path) -> Result<(), FileError> {
     let parent = path.parent().unwrap_or_else(|| Path::new("."));
@@ -119,6 +158,31 @@ mod tests {
         let mut path = std::env::temp_dir();
         path.push(format!("mtx-files-{}-{name}", std::process::id()));
         path
+    }
+
+    #[test]
+    fn file_urls_become_paths() {
+        use std::ffi::OsStr;
+        assert_eq!(
+            arg_path(OsStr::new("file:///tmp/a%20b.md")),
+            PathBuf::from("/tmp/a b.md")
+        );
+        assert_eq!(
+            arg_path(OsStr::new("file://localhost/tmp/%D1%84.md")),
+            PathBuf::from("/tmp/ф.md")
+        );
+        assert_eq!(
+            arg_path(OsStr::new("file:///tmp/100%25.md")),
+            PathBuf::from("/tmp/100%.md")
+        );
+        assert_eq!(
+            arg_path(OsStr::new("/tmp/a%20b.md")),
+            PathBuf::from("/tmp/a%20b.md")
+        );
+        assert_eq!(
+            arg_path(OsStr::new("file:///tmp/x.md?a#b")),
+            PathBuf::from("/tmp/x.md")
+        );
     }
 
     #[test]

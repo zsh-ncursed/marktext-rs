@@ -89,8 +89,8 @@ fn main() -> wry::Result<()> {
     // FR-FILE-1: пути из аргументов открываются сразу, каждый в своей вкладке.
     let startup: Vec<PathBuf> = std::env::args_os()
         .skip(1)
-        .map(PathBuf::from)
-        .filter(|path| !path.to_string_lossy().starts_with("--"))
+        .filter(|arg| !arg.to_string_lossy().starts_with("--"))
+        .map(|arg| files::arg_path(&arg))
         .collect();
 
     // §7.10: файл из второго запуска открывается вкладкой в уже работающем окне.
