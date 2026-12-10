@@ -44,7 +44,7 @@ impl Geometry {
         })
     }
 
-    pub fn to_json(&self) -> String {
+    pub fn to_json(self) -> String {
         json!({
             "width": self.width,
             "height": self.height,
