@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128" role="img">
+  <title>marktext-rs</title>
+  <rect width="128" height="128" rx="28" fill="#2563eb"/>
+  <g fill="none" stroke="#fff" stroke-width="8" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M30 82V50l16 18 16-18v32"/>
+    <path d="M94 48v34"/>
+    <path d="m82 70 12 12 12-12"/>
+  </g>
+</svg>

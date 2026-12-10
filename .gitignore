@@ -5,3 +5,7 @@ node_modules/
 .DS_Store
 .perch/
 docs/bench/
+/dist-release/
+/packaging/aur/src/
+/packaging/aur/pkg/
+/packaging/aur/*.pkg.tar.*

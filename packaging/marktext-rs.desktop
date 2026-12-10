@@ -1,0 +1,14 @@
+[Desktop Entry]
+Type=Application
+Name=marktext-rs
+GenericName=Markdown Editor
+Comment=Fast Markdown editor with a Rust core
+Exec=marktext-rs %F
+TryExec=marktext-rs
+Icon=marktext-rs
+Terminal=false
+Categories=Office;TextEditor;
+MimeType=text/markdown;text/x-markdown;
+Keywords=markdown;editor;text;
+StartupNotify=true
+StartupWMClass=marktext-rs
