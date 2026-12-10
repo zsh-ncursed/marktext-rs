@@ -42,10 +42,12 @@ fn main() -> wry::Result<()> {
     // когда WebView пришлёт отчёт. Путь к файлу в этом режиме не читается.
     let mut bench = false;
     let mut pastecheck = false;
+    let mut imecheck = false;
     for arg in std::env::args_os().skip(1) {
         match arg.to_str() {
             Some("--bench") => bench = true,
             Some("--pastecheck") => pastecheck = true,
+            Some("--imecheck") => imecheck = true,
             _ => {}
         }
     }
@@ -109,6 +111,8 @@ fn main() -> wry::Result<()> {
             "mtx://localhost/index.html?bench=1"
         } else if pastecheck {
             "mtx://localhost/index.html?pastecheck=1"
+        } else if imecheck {
+            "mtx://localhost/index.html?imecheck=1"
         } else {
             "mtx://localhost/index.html"
         });

@@ -73,6 +73,22 @@ function boot(): void {
     return
   }
 
+  // Проверка IME-композиции: `?imecheck=1`.
+  if (new URLSearchParams(location.search).get('imecheck') === '1') {
+    void import('./imecheck')
+      .then(({ runImeCheck }) => {
+        void runImeCheck(host, payload => {
+          void send('bench.report', payload)
+        })
+      })
+      .catch((error: unknown) => {
+        void send('bench.report', {
+          error: error instanceof Error ? `${error.name}: ${error.message}` : String(error)
+        })
+      })
+    return
+  }
+
   // Проверка вставки в живом WebView: `?pastecheck=1`.
   if (new URLSearchParams(location.search).get('pastecheck') === '1') {
     void import('./pastecheck')
