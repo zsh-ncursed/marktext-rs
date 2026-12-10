@@ -165,6 +165,13 @@ impl Host {
         match id {
             "help.about" => self.about(),
             "window.minimize" => self.window.iconify(),
+            "window.toggleMaximize" => {
+                if self.window.is_maximized() {
+                    self.window.unmaximize();
+                } else {
+                    self.window.maximize();
+                }
+            }
             // Всё, что меняет буфер или вкладки, исполняет интерфейс.
             other => {
                 self.push(&Event::command_execute(other));

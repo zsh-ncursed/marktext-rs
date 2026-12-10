@@ -879,6 +879,10 @@ function boot(): void {
   showStatus('готов')
   updateTitle()
 
+  document.getElementById('win-min')?.addEventListener('click', () => void send('window.minimize'))
+  document.getElementById('win-max')?.addEventListener('click', () => void send('window.toggleMaximize'))
+  document.getElementById('win-close')?.addEventListener('click', () => { void requestCloseWindow() })
+
   const onKernelEvent = (event: string, payload: Record<string, unknown>): void => {
     if (event === 'command.execute') {
       dispatchCommand(String(payload.id ?? ''))

@@ -42,6 +42,13 @@
         line-height: 1; flex: 0 0 auto;
       }
       #new-tab:hover { color: var(--fg); }
+      #win-controls { display: flex; gap: 2px; margin-left: 4px; }
+      .win-btn, #win-controls button {
+        border: 0; background: transparent; color: var(--muted); width: 26px; height: 24px;
+        border-radius: 5px; cursor: pointer; font-size: 14px; line-height: 1;
+      }
+      #win-controls button:hover { background: var(--line); color: var(--fg); }
+      #win-close:hover { background: #c42b1c; color: #fff; }
       body.tabs-hidden #tabs, body.tabs-hidden #new-tab { display: none; }
       .tab-pin { font-size: 10px; line-height: 1; opacity: 0.8; }
       .tab.pinned .tab-close { display: none; }
@@ -87,6 +94,11 @@
         <div id="tabs" role="tablist" aria-label="Вкладки"></div>
         <button id="new-tab" type="button" title="Новая вкладка (Ctrl+T)" aria-label="Новая вкладка">+</button>
         <span id="status">запуск…</span>
+        <div id="win-controls">
+          <button id="win-min" type="button" title="Свернуть" aria-label="Свернуть">–</button>
+          <button id="win-max" type="button" title="Развернуть" aria-label="Развернуть">□</button>
+          <button id="win-close" type="button" title="Закрыть окно" aria-label="Закрыть окно">×</button>
+        </div>
       </header>
       <main id="surface"><div id="editor" aria-label="Редактор Markdown"></div></main>
     </div>
