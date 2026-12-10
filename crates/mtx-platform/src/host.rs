@@ -19,6 +19,7 @@ pub struct Host {
     pub webview: Rc<RefCell<Option<WebView>>>,
     pub window: gtk::ApplicationWindow,
     prefs: RefCell<crate::state::Prefs>,
+    checks: crate::menu::Checks,
     /// Страница загрузилась и `window.__mtx_receive` уже определён.
     document_ready: Cell<bool>,
     queue: RefCell<Vec<String>>,
@@ -30,11 +31,15 @@ impl Host {
         webview: Rc<RefCell<Option<WebView>>>,
         window: gtk::ApplicationWindow,
         proxy: EventLoopProxy<UserEvent>,
+        checks: crate::menu::Checks,
     ) -> Self {
+        let prefs = crate::state::load();
+        checks.sync(prefs.theme.as_deref(), prefs.tabs);
         Self {
             webview,
             window,
-            prefs: RefCell::new(crate::state::load()),
+            prefs: RefCell::new(prefs),
+            checks,
             document_ready: Cell::new(false),
             queue: RefCell::new(Vec::new()),
             proxy,
@@ -167,6 +172,15 @@ impl Host {
         match id {
             "help.about" => self.about(),
             "window.minimize" => self.window.iconify(),
+            "theme.light" | "theme.dark" | "theme.system" => {
+                self.checks.select_theme(id);
+                self.push(&Event::command_execute(id));
+            }
+            "view.tabs" => {
+                let visible = self.checks.toggle_tabs();
+                self.set_prefs_tabs(visible);
+                self.push(&Event::command_execute(id));
+            }
             "window.toggleMaximize" => {
                 if self.window.is_maximized() {
                     self.window.unmaximize();
@@ -179,6 +193,12 @@ impl Host {
                 self.push(&Event::command_execute(other));
             }
         }
+    }
+
+    fn set_prefs_tabs(&self, visible: bool) {
+        let mut prefs = self.prefs.borrow_mut();
+        prefs.tabs = Some(visible);
+        crate::state::save(&prefs);
     }
 
     /// Окно закрывают: даём интерфейсу проверить несохранённые вкладки.

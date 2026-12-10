@@ -6,7 +6,7 @@
 //! файлы — в ядре.
 
 use muda::accelerator::{Accelerator, Code, Modifiers};
-use muda::{IsMenuItem, Menu, MenuItem, Submenu};
+use muda::{CheckMenuItem, IsMenuItem, Menu, MenuItem, Submenu};
 
 /// Пункт меню: идентификатор команды и подпись.
 fn item(menu: &Submenu, id: &str, text: &str, accel: Option<(Modifiers, Code)>) {
@@ -20,9 +20,52 @@ fn separator(menu: &Submenu) {
         .expect("разделитель");
 }
 
+/// Пункты с отмечаемым состоянием: тема и строка вкладок.
+pub struct Checks {
+    light: CheckMenuItem,
+    dark: CheckMenuItem,
+    system: CheckMenuItem,
+    pub tabs: CheckMenuItem,
+}
+
+impl Checks {
+    fn new() -> Self {
+        let check = |id: &str, text: &str| CheckMenuItem::with_id(id, text, true, false, None);
+        Self {
+            light: check("theme.light", "Светлая"),
+            dark: check("theme.dark", "Тёмная"),
+            system: check("theme.system", "Как в системе"),
+            tabs: check("view.tabs", "Строка вкладок"),
+        }
+    }
+
+    /// Приводит галочки к сохранённым предпочтениям.
+    pub fn sync(&self, theme: Option<&str>, tabs: Option<bool>) {
+        let theme = theme.unwrap_or("system");
+        self.light.set_checked(theme == "light");
+        self.dark.set_checked(theme == "dark");
+        self.system.set_checked(theme == "system");
+        self.tabs.set_checked(tabs.unwrap_or(true));
+    }
+
+    /// Тема выбрана в меню: одна галочка, как у radio-пункта.
+    pub fn select_theme(&self, id: &str) {
+        self.light.set_checked(id == "theme.light");
+        self.dark.set_checked(id == "theme.dark");
+        self.system.set_checked(id == "theme.system");
+    }
+
+    /// Переключает галочку строки вкладок и возвращает новое состояние.
+    pub fn toggle_tabs(&self) -> bool {
+        let next = !self.tabs.is_checked();
+        self.tabs.set_checked(next);
+        next
+    }
+}
+
 /// Собирает меню в порядке Mark Text: Файл, Правка, Абзац, Форматирование,
 /// Окно, Тема, Просмотр, Справка (§7.1).
-pub fn build() -> Menu {
+pub fn build() -> (Menu, Checks) {
     let menu = Menu::new();
 
     let file = Submenu::new("Файл", true);
@@ -141,10 +184,11 @@ pub fn build() -> Menu {
     item(&window, "window.minimize", "Свернуть", None);
     item(&window, "window.close", "Закрыть окно", None);
 
+    let checks = Checks::new();
     let theme = Submenu::new("Тема", true);
-    item(&theme, "theme.light", "Светлая", None);
-    item(&theme, "theme.dark", "Тёмная", None);
-    item(&theme, "theme.system", "Как в системе", None);
+    theme.append(&checks.light).expect("тема: светлая");
+    theme.append(&checks.dark).expect("тема: тёмная");
+    theme.append(&checks.system).expect("тема: системная");
 
     let view = Submenu::new("Просмотр", true);
     item(
@@ -153,7 +197,7 @@ pub fn build() -> Menu {
         "Режим исходника",
         Some((Modifiers::CONTROL, Code::KeyE)),
     );
-    item(&view, "view.tabs", "Строка вкладок", None);
+    view.append(&checks.tabs).expect("строка вкладок");
 
     let help = Submenu::new("Справка", true);
     item(&help, "help.about", "О программе", None);
@@ -163,5 +207,5 @@ pub fn build() -> Menu {
     ];
     menu.append_items(&items).expect("подменю");
 
-    menu
+    (menu, checks)
 }

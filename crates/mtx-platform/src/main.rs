@@ -128,10 +128,12 @@ fn main() -> wry::Result<()> {
     let recovered = session::load();
 
     let slot: Rc<RefCell<Option<wry::WebView>>> = Rc::new(RefCell::new(None));
+    let (app_menu, checks) = menu::build();
     let host = Rc::new(Host::new(
         Rc::clone(&slot),
         window.gtk_window().clone(),
         proxy,
+        checks,
     ));
 
     let ipc_host = Rc::clone(&host);
@@ -195,7 +197,6 @@ fn main() -> wry::Result<()> {
 
     // §7.1: нативное меню (muda) прицеплено к контейнеру tao: строка меню
     // занимает верх, WebView — остальное. Клик уходит в цикл событий.
-    let app_menu = menu::build();
     let proxy = event_loop.create_proxy();
     muda::MenuEvent::set_event_handler(Some(std::sync::Arc::new(move |event: muda::MenuEvent| {
         let _ = proxy.send_event(UserEvent::Menu(event.id().0.clone()));
