@@ -60,11 +60,12 @@ fn main() -> wry::Result<()> {
         }
     }
 
-    // FR-FILE-1: путь из аргумента открывается сразу, без диалога.
-    let startup: Option<PathBuf> = std::env::args_os().skip(1).map(PathBuf::from).find(|path| {
-        let name = path.to_string_lossy();
-        !name.starts_with("--")
-    });
+    // FR-FILE-1: пути из аргументов открываются сразу, каждый в своей вкладке.
+    let startup: Vec<PathBuf> = std::env::args_os()
+        .skip(1)
+        .map(PathBuf::from)
+        .filter(|path| !path.to_string_lossy().starts_with("--"))
+        .collect();
 
     let mut loop_builder = EventLoopBuilder::<UserEvent>::with_user_event();
     let event_loop = loop_builder.build();
@@ -114,10 +115,9 @@ fn main() -> wry::Result<()> {
             }
             // Событие открытия ставится в очередь до готовности интерфейса:
             // `app.ready` из UI доставит его, когда приёмник уже определён.
-            if let Some(path) = startup.clone() {
-                match files::read_text(&path) {
+            for path in &startup {
+                match files::read_text(path) {
                     Ok(text) => {
-                        load_host.set_title_from(&path);
                         eprintln!(
                             "[doc] открыт: {} ({} символов)",
                             path.display(),
