@@ -1,7 +1,7 @@
 import { history, historyKeymap } from '@codemirror/commands'
 import { defaultKeymap } from '@codemirror/commands'
 import { markdown } from '@codemirror/lang-markdown'
-import { Compartment, EditorState } from '@codemirror/state'
+import { Compartment, EditorState, type Extension } from '@codemirror/state'
 import { EditorView, drawSelection, keymap } from '@codemirror/view'
 
 import { readPastePayload, resolvePaste } from './paste'
@@ -31,12 +31,29 @@ export interface EditorOptions {
    * чтобы посторонняя работа не попадала в замеры ввода.
    */
   pasteAsMarkdown?: boolean
+  /** Документ изменился: интерфейс отмечает вкладку несохранённой. */
+  onChange?: () => void
 }
 
 export interface EditorHandle {
   view: EditorView
   /** Когда подсветка подключилась (для меток спайка). */
   languageReady: Promise<void>
+  /** Включить или выключить WYSIWYG-декорации для текущего состояния. */
+  setDecorations(enabled: boolean, compartment?: Compartment): void
+}
+
+export interface TabStateOptions {
+  decorations?: boolean
+  decorationMode?: DecorationMode
+  pasteAsMarkdown?: boolean
+  onChange?: () => void
+}
+
+export interface TabDocument {
+  state: EditorState
+  /** Отдельный Compartment на вкладку: режим исходника переключается по вкладке. */
+  decorations: Compartment
 }
 
 /**
@@ -76,26 +93,67 @@ function pasteHandler(event: ClipboardEvent, view: EditorView): boolean {
   return true
 }
 
+function baseExtensions(
+  pasteAsMarkdown: boolean,
+  onChange?: () => void
+): Extension[] {
+  const extensions = [
+    history(),
+    drawSelection(),
+    EditorView.lineWrapping,
+    keymap.of([...defaultKeymap, ...historyKeymap])
+  ]
+  if (pasteAsMarkdown) {
+    extensions.push(EditorView.domEventHandlers({ paste: pasteHandler }))
+  }
+  if (onChange) {
+    extensions.push(
+      EditorView.updateListener.of(update => {
+        if (update.docChanged) onChange()
+      })
+    )
+  }
+  return extensions
+}
+
+function decorationExtensions(enabled: boolean, mode: DecorationMode): Extension[] {
+  return enabled ? [createLiveMarkdown(mode)] : []
+}
+
+/**
+ * Состояние новой вкладки. Подсветка подключается сразу: чанк редактора к этому
+ * моменту уже загружен, а бюджет новой вкладки (150 мс) не ждёт простоя.
+ */
+export function createTabState(doc: string, options: TabStateOptions = {}): TabDocument {
+  const decorations = new Compartment()
+  const mode = options.decorationMode ?? 'full'
+  const extensions = [
+    markdown(),
+    decorations.of(decorationExtensions(options.decorations ?? true, mode)),
+    ...baseExtensions(options.pasteAsMarkdown ?? true, options.onChange)
+  ]
+  return {
+    state: EditorState.create({ doc, extensions }),
+    decorations
+  }
+}
+
 export function createEditor({
   parent,
   doc,
   deferLanguage = false,
   decorations = true,
   decorationMode = 'full',
-  pasteAsMarkdown = true
+  pasteAsMarkdown = true,
+  onChange
 }: EditorOptions): EditorHandle {
   const language = new Compartment()
+  const mode = new Compartment()
   const extensions = [
     language.of([]),
-    history(),
-    drawSelection(),
-    EditorView.lineWrapping,
-    keymap.of([...defaultKeymap, ...historyKeymap])
+    mode.of([]),
+    ...baseExtensions(pasteAsMarkdown, onChange)
   ]
-
-  if (pasteAsMarkdown) {
-    extensions.push(EditorView.domEventHandlers({ paste: pasteHandler }))
-  }
 
   const view = new EditorView({
     parent,
@@ -107,9 +165,17 @@ export function createEditor({
     done = resolve
   })
 
+  const setDecorations = (enabled: boolean, compartment?: Compartment): void => {
+    view.dispatch({
+      effects: (compartment ?? mode).reconfigure(
+        decorationExtensions(enabled, decorationMode)
+      )
+    })
+  }
+
   const enableLanguage = (): void => {
-    const next = decorations ? [markdown(), createLiveMarkdown(decorationMode)] : [markdown()]
-    view.dispatch({ effects: language.reconfigure(next) })
+    view.dispatch({ effects: language.reconfigure([markdown()]) })
+    setDecorations(decorations)
     done()
   }
 
@@ -123,5 +189,5 @@ export function createEditor({
     enableLanguage()
   }
 
-  return { view, languageReady }
+  return { view, languageReady, setDecorations }
 }

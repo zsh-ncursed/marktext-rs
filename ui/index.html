@@ -10,6 +10,8 @@
       @media (prefers-color-scheme: dark) {
         :root { --bg: #1e1f22; --fg: #e6e6e6; --bar: #26272b; --line: #35363b; --muted: #9aa0a6; }
       }
+      :root[data-theme="light"] { --bg: #fbfbfa; --fg: #1f2328; --bar: #f0f0ee; --line: #d8d8d4; --muted: #6b7280; }
+      :root[data-theme="dark"] { --bg: #1e1f22; --fg: #e6e6e6; --bar: #26272b; --line: #35363b; --muted: #9aa0a6; }
       * { box-sizing: border-box; }
       html, body { margin: 0; height: 100%; background: var(--bg); color: var(--fg); }
       body { font: 14px/1.4 system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif; overflow: hidden; }
@@ -18,19 +20,84 @@
         display: flex; align-items: center; gap: 8px; padding: 0 12px; height: 34px;
         background: var(--bar); border-bottom: 1px solid var(--line); user-select: none; flex: 0 0 auto;
       }
-      #doc-title { font-weight: 600; }
+      #tabs { display: flex; gap: 2px; min-width: 0; overflow-x: auto; scrollbar-width: none; }
+      #tabs::-webkit-scrollbar { display: none; }
+      .tab {
+        display: flex; align-items: center; gap: 6px; max-width: 220px; height: 26px;
+        padding: 0 8px; border-radius: 6px; color: var(--muted); cursor: default; flex: 0 1 auto;
+      }
+      .tab.active { background: var(--bg); color: var(--fg); box-shadow: inset 0 0 0 1px var(--line); }
+      .tab-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12.5px; }
+      .tab-dirty { display: none; font-size: 14px; line-height: 1; color: #d29922; }
+      .tab.dirty .tab-dirty { display: inline; }
+      .tab-close {
+        border: 0; background: transparent; color: inherit; font: inherit; font-size: 15px;
+        line-height: 1; padding: 2px 4px; border-radius: 4px; cursor: pointer; opacity: 0;
+      }
+      .tab:hover .tab-close, .tab.active .tab-close { opacity: 1; }
+      .tab-close:hover { background: var(--line); }
+      #new-tab {
+        border: 1px solid var(--line); background: transparent; color: var(--muted);
+        width: 24px; height: 24px; border-radius: 6px; cursor: pointer; font-size: 16px;
+        line-height: 1; flex: 0 0 auto;
+      }
+      #new-tab:hover { color: var(--fg); }
+      body.tabs-hidden #tabs, body.tabs-hidden #new-tab { display: none; }
+      .tab-pin { font-size: 10px; line-height: 1; opacity: 0.8; }
+      .tab.pinned .tab-close { display: none; }
       #status { margin-left: auto; color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
       #surface { flex: 1 1 auto; overflow: hidden; }
       #editor { height: 100%; overflow: auto; }
+      .context-menu {
+        position: fixed; z-index: 20; min-width: 220px; padding: 4px; margin: 0;
+        background: var(--bar); color: var(--fg); border: 1px solid var(--line);
+        border-radius: 8px; box-shadow: 0 8px 24px rgb(0 0 0 / 0.18); font-size: 13px;
+      }
+      .context-menu button {
+        display: block; width: 100%; text-align: left; padding: 6px 10px; border: 0;
+        border-radius: 5px; background: transparent; color: inherit; font: inherit; cursor: pointer;
+      }
+      .context-menu button:hover:not(:disabled) { background: var(--line); }
+      .context-menu button:disabled { opacity: 0.45; cursor: default; }
+      .context-menu hr { border: 0; border-top: 1px solid var(--line); margin: 4px 6px; }
+      #rename {
+        position: fixed; inset: 0; z-index: 30; display: flex; align-items: center;
+        justify-content: center; background: rgb(0 0 0 / 0.28);
+      }
+      #rename[hidden] { display: none; }
+      #rename-form {
+        width: 340px; padding: 16px; border-radius: 10px; background: var(--bg);
+        border: 1px solid var(--line); box-shadow: 0 16px 40px rgb(0 0 0 / 0.25);
+        display: flex; flex-direction: column; gap: 10px;
+      }
+      #rename-input {
+        width: 100%; padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px;
+        background: var(--bar); color: var(--fg); font: inherit;
+      }
+      #rename-actions { display: flex; justify-content: flex-end; gap: 8px; }
+      #rename-actions button { padding: 5px 12px; border-radius: 6px; border: 1px solid var(--line); background: var(--bar); color: var(--fg); font: inherit; cursor: pointer; }
+      #rename-actions button[type="submit"] { background: var(--fg); color: var(--bg); border-color: var(--fg); }
     </style>
   </head>
   <body>
     <div id="shell">
       <header id="titlebar">
-        <span id="doc-title">untitled.md</span>
+        <div id="tabs" role="tablist" aria-label="Вкладки"></div>
+        <button id="new-tab" type="button" title="Новая вкладка (Ctrl+T)" aria-label="Новая вкладка">+</button>
         <span id="status">запуск…</span>
       </header>
       <main id="surface"><div id="editor" aria-label="Редактор Markdown"></div></main>
+    </div>
+    <div id="tab-menu" class="context-menu" role="menu" hidden></div>
+    <div id="rename" hidden>
+      <form id="rename-form">
+        <label for="rename-input">Новое имя файла</label>
+        <input id="rename-input" name="name" autocomplete="off" spellcheck="false" />
+        <div id="rename-actions">
+          <button id="rename-cancel" type="button">Отмена</button>
+          <button type="submit">Переименовать</button>
+        </div>
+      </form>
     </div>
     <script type="module" src="/src/main.ts"></script>
   </body>

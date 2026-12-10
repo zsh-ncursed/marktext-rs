@@ -75,6 +75,15 @@ impl Event {
             payload: json!({ "path": path }),
         }
     }
+
+    /// Команда из нативного меню или акселератора: интерфейс исполняет её,
+    /// если она меняет буфер, иначе действует через IPC.
+    pub fn command_execute(id: &str) -> Self {
+        Self {
+            event: "command.execute",
+            payload: json!({ "id": id }),
+        }
+    }
 }
 
 /// A parsed, executable request.
@@ -105,6 +114,30 @@ pub enum Kind {
     DocSave {
         path: String,
         text: String,
+    },
+    /// Переименовать документ в его каталоге; возвращает новый путь.
+    DocRename {
+        path: String,
+        name: String,
+    },
+    /// Показать файл в системном файловом менеджере.
+    FileReveal {
+        path: String,
+    },
+    /// Заголовок окна: имя активной вкладки и признак несохранённых правок.
+    WindowTitle {
+        name: String,
+        dirty: bool,
+    },
+    /// Закрыть процесс после подтверждения в интерфейсе.
+    AppQuit,
+    /// Вопрос о несохранённых правках: сохранить, закрыть без сохранения или отмена.
+    CloseDecision {
+        message: String,
+    },
+    /// Диагностическая строка интерфейса в журнал ядра (`MTX_TRACE=1`).
+    UiLog {
+        message: String,
     },
     /// Результат замеров спайка (§9.2), пришедший из WebView.
     BenchReport {
@@ -153,6 +186,38 @@ pub fn parse(raw: &str) -> Parsed {
             renderer_ms: number(&request.params, "rendererMs"),
         },
         "app.ping" => Kind::AppPing,
+        "window.title" => {
+            let name = match text(&request.params, "name") {
+                Ok(name) => name,
+                Err(mut reply) => {
+                    reply.id = id;
+                    return Parsed::Rejected(reply);
+                }
+            };
+            Kind::WindowTitle {
+                name,
+                dirty: request
+                    .params
+                    .get("dirty")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false),
+            }
+        }
+        "app.quit" => Kind::AppQuit,
+        "app.closeDecision" => match text(&request.params, "message") {
+            Ok(message) => Kind::CloseDecision { message },
+            Err(mut reply) => {
+                reply.id = id;
+                return Parsed::Rejected(reply);
+            }
+        },
+        "ui.log" => match text(&request.params, "message") {
+            Ok(message) => Kind::UiLog { message },
+            Err(mut reply) => {
+                reply.id = id;
+                return Parsed::Rejected(reply);
+            }
+        },
         "doc.open" => Kind::DocOpen,
         "doc.saveAs" => match text(&request.params, "text") {
             Ok(text) => Kind::DocSaveAs { text },
@@ -177,6 +242,29 @@ pub fn parse(raw: &str) -> Parsed {
                 }
             }
         }
+        "doc.rename" => {
+            let path = match text(&request.params, "path") {
+                Ok(path) => path,
+                Err(mut reply) => {
+                    reply.id = id;
+                    return Parsed::Rejected(reply);
+                }
+            };
+            match text(&request.params, "name") {
+                Ok(name) => Kind::DocRename { path, name },
+                Err(mut reply) => {
+                    reply.id = id;
+                    return Parsed::Rejected(reply);
+                }
+            }
+        }
+        "file.reveal" => match text(&request.params, "path") {
+            Ok(path) => Kind::FileReveal { path },
+            Err(mut reply) => {
+                reply.id = id;
+                return Parsed::Rejected(reply);
+            }
+        },
         "bench.report" => Kind::BenchReport {
             payload: request.params.clone(),
         },
@@ -222,6 +310,33 @@ mod tests {
     }
 
     #[test]
+    fn parses_rename_and_reveal() {
+        let Parsed::Command(command) =
+            parse(r#"{"id":4,"method":"doc.rename","params":{"path":"/a.md","name":"b.md"}}"#)
+        else {
+            panic!("ожидалась команда");
+        };
+        assert_eq!(
+            command.kind,
+            Kind::DocRename {
+                path: "/a.md".into(),
+                name: "b.md".into()
+            }
+        );
+        let Parsed::Command(command) =
+            parse(r#"{"id":5,"method":"file.reveal","params":{"path":"/a.md"}}"#)
+        else {
+            panic!("ожидалась команда");
+        };
+        assert_eq!(
+            command.kind,
+            Kind::FileReveal {
+                path: "/a.md".into()
+            }
+        );
+    }
+
+    #[test]
     fn unknown_method_is_an_error_reply() {
         let Parsed::Rejected(reply) = parse(r#"{"id":1,"method":"nope"}"#) else {
             panic!("expected rejection");
@@ -260,5 +375,47 @@ mod tests {
     fn event_has_event_and_payload() {
         let json = serde_json::to_string(&Event::document_saved("/a.md")).unwrap();
         assert_eq!(json, r#"{"event":"doc.saved","payload":{"path":"/a.md"}}"#);
+    }
+
+    #[test]
+    fn menu_command_is_an_event() {
+        let json = serde_json::to_string(&Event::command_execute("tabs.new")).unwrap();
+        assert_eq!(
+            json,
+            r#"{"event":"command.execute","payload":{"id":"tabs.new"}}"#
+        );
+    }
+
+    #[test]
+    fn window_title_parses_dirty_flag() {
+        let command =
+            command(r#"{"id":3,"method":"window.title","params":{"name":"a.md","dirty":true}}"#);
+        assert_eq!(
+            command.kind,
+            Kind::WindowTitle {
+                name: "a.md".into(),
+                dirty: true
+            }
+        );
+    }
+
+    #[test]
+    fn close_decision_parses_message() {
+        let command =
+            command(r#"{"id":5,"method":"app.closeDecision","params":{"message":"Закрыть?"}}"#);
+        assert_eq!(
+            command.kind,
+            Kind::CloseDecision {
+                message: "Закрыть?".into()
+            }
+        );
+    }
+
+    #[test]
+    fn quit_is_parsed() {
+        assert_eq!(
+            command(r#"{"id":4,"method":"app.quit"}"#).kind,
+            Kind::AppQuit
+        );
     }
 }

@@ -5,6 +5,9 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use gtk::prelude::*;
+use tao::event_loop::EventLoopProxy;
+
+use crate::UserEvent;
 use mtx_ipc::{Command, Event, Kind, Reply};
 use serde_json::json;
 use wry::WebView;
@@ -18,15 +21,21 @@ pub struct Host {
     /// Страница загрузилась и `window.__mtx_receive` уже определён.
     document_ready: Cell<bool>,
     queue: RefCell<Vec<String>>,
+    proxy: EventLoopProxy<UserEvent>,
 }
 
 impl Host {
-    pub fn new(webview: Rc<RefCell<Option<WebView>>>, window: gtk::ApplicationWindow) -> Self {
+    pub fn new(
+        webview: Rc<RefCell<Option<WebView>>>,
+        window: gtk::ApplicationWindow,
+        proxy: EventLoopProxy<UserEvent>,
+    ) -> Self {
         Self {
             webview,
             window,
             document_ready: Cell::new(false),
             queue: RefCell::new(Vec::new()),
+            proxy,
         }
     }
 
@@ -46,23 +55,46 @@ impl Host {
             self.queue.borrow_mut().push(payload);
             return false;
         }
+        if !self.queue.borrow().is_empty() {
+            self.queue.borrow_mut().push(payload);
+            self.flush_queue();
+            return true;
+        }
         self.deliver(&payload)
     }
 
-    /// Доставляет накопленные события; вызывается, когда документ готов.
+    /// Документ загружен. Приёмник в интерфейсе появляется только после
+    /// инициализации модулей, поэтому очередь (`Vec<(String, tries)>`) сбрасывается
+    /// не сразу, а по мере доставки: `evaluate_script` выполняется в WebKit сразу,
+    /// даже посреди загрузки документа кэш-источника.
     pub fn mark_document_ready(&self) {
         self.document_ready.set(true);
+    }
+
+    /// Пробует доставить накопленные события. Недовезённое возвращается в очередь
+    /// на следующий `push` или `flush`.
+    pub fn flush_queue(&self) {
         let queued = std::mem::take(&mut *self.queue.borrow_mut());
+        let mut deferred = Vec::new();
         for payload in queued {
-            self.deliver(&payload);
+            if !self.deliver(&payload) {
+                deferred.push(payload);
+            }
+        }
+        if !deferred.is_empty() {
+            self.queue.borrow_mut().splice(0..0, deferred);
         }
     }
 
     /// Доставляет событие в уже загруженный документ; `false`, если UI его не принял.
     fn deliver(&self, payload: &str) -> bool {
-        self.evaluate(&format!(
+        let delivered = self.evaluate(&format!(
             "window.__mtx_receive && typeof window.__mtx_receive({payload})"
-        ))
+        ));
+        if !delivered {
+            eprintln!("[ipc] приёмник не готов, событие отложено");
+        }
+        delivered
     }
     /// Выполняет JS в странице; ошибка только логируется.
     pub fn evaluate(&self, script: &str) -> bool {
@@ -83,7 +115,74 @@ impl Host {
             .file_name()
             .map(|name| name.to_string_lossy().into_owned())
             .unwrap_or_else(|| path.display().to_string());
-        self.window.set_title(&format!("{name} — marktext-rs"));
+        self.set_title(&name, false);
+    }
+
+    /// Заголовок окна из интерфейса: имя вкладки и признак правок.
+    pub fn set_title(&self, name: &str, dirty: bool) {
+        let dot = if dirty { " •" } else { "" };
+        self.window.set_title(&format!("{name}{dot} — marktext-rs"));
+    }
+
+    /// Диалог «О программе».
+    fn about(&self) {
+        let dialog = gtk::AboutDialog::new();
+        dialog.set_program_name("marktext-rs");
+        dialog.set_version(Some(env!("CARGO_PKG_VERSION")));
+        dialog.set_comments(Some(
+            "Редактор Markdown: ядро на Rust, интерфейс на TypeScript в системном WebView.",
+        ));
+        dialog.set_license_type(gtk::License::MitX11);
+        dialog.set_transient_for(Some(&self.window));
+        dialog.run();
+        dialog.close();
+    }
+
+    /// Три варианта закрытия вкладки с несохранёнными правками (§4.5).
+    fn close_decision(&self, message: &str) -> Reply {
+        let dialog = gtk::MessageDialog::new(
+            Some(&self.window),
+            gtk::DialogFlags::MODAL,
+            gtk::MessageType::Question,
+            gtk::ButtonsType::None,
+            message,
+        );
+        dialog.add_button("Отмена", gtk::ResponseType::Cancel);
+        dialog.add_button("Не сохранять", gtk::ResponseType::Reject);
+        dialog.add_button("Сохранить", gtk::ResponseType::Accept);
+        let response = dialog.run();
+        dialog.close();
+        let choice = match response {
+            gtk::ResponseType::Accept => "save",
+            gtk::ResponseType::Reject => "discard",
+            _ => "cancel",
+        };
+        Reply::ok(0, json!({ "choice": choice }))
+    }
+
+    /// Команда нативного меню или акселератора.
+    pub fn dispatch(&self, id: &str) {
+        match id {
+            "help.about" => self.about(),
+            "window.minimize" => self.window.iconify(),
+            "app.quit" => {
+                let _ = self.proxy.send_event(crate::UserEvent::Quit);
+            }
+            // Всё, что меняет буфер или вкладки, исполняет интерфейс.
+            other => {
+                self.push(&Event::command_execute(other));
+            }
+        }
+    }
+
+    /// Окно закрывают: даём интерфейсу проверить несохранённые вкладки.
+    /// `false` — страница ещё не готова, закрываться нужно сразу.
+    pub fn request_close(&self) -> bool {
+        if !self.document_ready.get() {
+            return false;
+        }
+        self.push(&Event::command_execute("app.closeRequested"));
+        true
     }
 
     /// Открывает файл, выбранный пользователем, и возвращает его содержимое.
@@ -122,6 +221,8 @@ impl Host {
             Kind::AppReady { renderer_ms } => {
                 mark("app-ready");
                 eprintln!("[boot] renderer-ready {renderer_ms}");
+                // Приёмник в интерфейсе уже стоит: отдаём открытый файл и команды.
+                self.flush_queue();
                 Reply::ok(id, json!({ "editorReady": true }))
             }
             Kind::AppLanguageReady { renderer_ms } => {
@@ -145,6 +246,32 @@ impl Host {
                 }
             }
             Kind::DocSave { path, text } => self.write(PathBuf::from(path), &text),
+            Kind::DocRename { path, name } => {
+                let source = PathBuf::from(path);
+                match files::rename(&source, &name) {
+                    Ok(target) => {
+                        self.set_title_from(&target);
+                        Reply::ok(id, json!({ "path": target.display().to_string() }))
+                    }
+                    Err(error) => Reply::err(id, error.code, error.message),
+                }
+            }
+            Kind::FileReveal { path } => match files::reveal(Path::new(&path)) {
+                Ok(()) => Reply::ok(id, json!({ "revealed": path })),
+                Err(error) => Reply::err(id, error.code, error.message),
+            },
+            Kind::WindowTitle { name, dirty } => {
+                self.set_title(&name, dirty);
+                Reply::ok(id, json!({ "title": name }))
+            }
+            Kind::AppQuit => std::process::exit(0),
+            Kind::CloseDecision { message } => self.close_decision(&message),
+            Kind::UiLog { message } => {
+                if std::env::var_os("MTX_TRACE").is_some() {
+                    eprintln!("[ui] {message}");
+                }
+                Reply::ok(id, json!({}))
+            }
             Kind::BenchReport { payload } => {
                 // Результат замеров печатается одной строкой, чтобы его можно было
                 // вычитать из stdout и разобрать в scripts/bench.sh.

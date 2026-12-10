@@ -1,0 +1,167 @@
+//! Нативное меню окна (muda, GTK).
+//!
+//! Меню не исполняет команды само: клик превращается в `UserEvent::Menu(id)`,
+//! цикл событий передаёт его в `Host::dispatch`, а интерфейс получает
+//! `command.execute {id}`. Так правки буфера остаются в UI, а окно, диалоги и
+//! файлы — в ядре.
+
+use muda::accelerator::{Accelerator, Code, Modifiers};
+use muda::{IsMenuItem, Menu, MenuItem, Submenu};
+
+/// Пункт меню: идентификатор команды и подпись.
+fn item(menu: &Submenu, id: &str, text: &str, accel: Option<(Modifiers, Code)>) {
+    let accelerator = accel.map(|(modifiers, code)| Accelerator::new(modifiers, code));
+    let entry = MenuItem::with_id(id, text, true, accelerator);
+    menu.append(&entry).expect("пункт меню");
+}
+
+fn separator(menu: &Submenu) {
+    menu.append(&muda::PredefinedMenuItem::separator())
+        .expect("разделитель");
+}
+
+/// Собирает меню в порядке Mark Text: Файл, Правка, Абзац, Форматирование,
+/// Окно, Тема, Просмотр, Справка (§7.1).
+pub fn build() -> Menu {
+    let menu = Menu::new();
+
+    let file = Submenu::new("Файл", true);
+    item(
+        &file,
+        "tabs.new",
+        "Новая вкладка",
+        Some((Modifiers::CONTROL, Code::KeyT)),
+    );
+    item(
+        &file,
+        "file.open",
+        "Открыть…",
+        Some((Modifiers::CONTROL, Code::KeyO)),
+    );
+    separator(&file);
+    item(
+        &file,
+        "file.save",
+        "Сохранить",
+        Some((Modifiers::CONTROL, Code::KeyS)),
+    );
+    item(
+        &file,
+        "file.saveAs",
+        "Сохранить как…",
+        Some((Modifiers::CONTROL | Modifiers::SHIFT, Code::KeyS)),
+    );
+    separator(&file);
+    item(
+        &file,
+        "tabs.close",
+        "Закрыть вкладку",
+        Some((Modifiers::CONTROL, Code::KeyW)),
+    );
+    item(
+        &file,
+        "app.quit",
+        "Выход",
+        Some((Modifiers::CONTROL, Code::KeyQ)),
+    );
+
+    let edit = Submenu::new("Правка", true);
+    item(
+        &edit,
+        "edit.undo",
+        "Отменить",
+        Some((Modifiers::CONTROL, Code::KeyZ)),
+    );
+    item(
+        &edit,
+        "edit.redo",
+        "Повторить",
+        Some((Modifiers::CONTROL | Modifiers::SHIFT, Code::KeyZ)),
+    );
+    separator(&edit);
+    item(
+        &edit,
+        "edit.cut",
+        "Вырезать",
+        Some((Modifiers::CONTROL, Code::KeyX)),
+    );
+    item(
+        &edit,
+        "edit.copy",
+        "Копировать",
+        Some((Modifiers::CONTROL, Code::KeyC)),
+    );
+    item(
+        &edit,
+        "edit.paste",
+        "Вставить",
+        Some((Modifiers::CONTROL, Code::KeyV)),
+    );
+    item(
+        &edit,
+        "edit.selectAll",
+        "Выделить всё",
+        Some((Modifiers::CONTROL, Code::KeyA)),
+    );
+
+    let paragraph = Submenu::new("Абзац", true);
+    for level in 1..=6 {
+        item(
+            &paragraph,
+            &format!("paragraph.h{level}"),
+            &format!("Заголовок {level}"),
+            None,
+        );
+    }
+    item(&paragraph, "paragraph.paragraph", "Обычный текст", None);
+    separator(&paragraph);
+    item(&paragraph, "paragraph.quote", "Цитата", None);
+    item(&paragraph, "paragraph.ul", "Маркированный список", None);
+    item(&paragraph, "paragraph.ol", "Нумерованный список", None);
+    item(&paragraph, "paragraph.task", "Список задач", None);
+
+    let format = Submenu::new("Форматирование", true);
+    item(
+        &format,
+        "format.bold",
+        "Жирный",
+        Some((Modifiers::CONTROL, Code::KeyB)),
+    );
+    item(
+        &format,
+        "format.italic",
+        "Курсив",
+        Some((Modifiers::CONTROL, Code::KeyI)),
+    );
+    item(&format, "format.strike", "Зачёркнутый", None);
+    item(&format, "format.code", "Код", None);
+    item(&format, "format.link", "Ссылка", None);
+
+    let window = Submenu::new("Окно", true);
+    item(&window, "window.minimize", "Свернуть", None);
+    item(&window, "window.close", "Закрыть окно", None);
+
+    let theme = Submenu::new("Тема", true);
+    item(&theme, "theme.light", "Светлая", None);
+    item(&theme, "theme.dark", "Тёмная", None);
+    item(&theme, "theme.system", "Как в системе", None);
+
+    let view = Submenu::new("Просмотр", true);
+    item(
+        &view,
+        "view.source",
+        "Режим исходника",
+        Some((Modifiers::CONTROL, Code::KeyE)),
+    );
+    item(&view, "view.tabs", "Строка вкладок", None);
+
+    let help = Submenu::new("Справка", true);
+    item(&help, "help.about", "О программе", None);
+
+    let items: [&dyn IsMenuItem; 8] = [
+        &file, &edit, &paragraph, &format, &window, &theme, &view, &help,
+    ];
+    menu.append_items(&items).expect("подменю");
+
+    menu
+}

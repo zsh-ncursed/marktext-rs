@@ -2,20 +2,28 @@
 
 mod dialog;
 mod files;
+mod geometry;
 mod host;
 mod ipc_link;
+mod menu;
 mod protocol;
 
 use std::cell::RefCell;
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::OnceLock;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use mtx_ipc::Event;
-use tao::dpi::LogicalSize;
+use tao::dpi::{LogicalSize, PhysicalPosition};
 use tao::event::{Event as TaoEvent, WindowEvent};
-use tao::event_loop::{ControlFlow, EventLoop};
+use tao::event_loop::{ControlFlow, EventLoopBuilder};
+
+/// Событие цикла, приходящее не от окна: клик по пункту нативного меню.
+pub(crate) enum UserEvent {
+    Menu(String),
+    Quit,
+}
 use tao::platform::unix::WindowExtUnix;
 use tao::window::WindowBuilder;
 use wry::{PageLoadEvent, WebViewBuilder, WebViewBuilderExtUnix};
@@ -58,17 +66,36 @@ fn main() -> wry::Result<()> {
         !name.starts_with("--")
     });
 
-    let event_loop = EventLoop::new();
-    let window = WindowBuilder::new()
+    let mut loop_builder = EventLoopBuilder::<UserEvent>::with_user_event();
+    let event_loop = loop_builder.build();
+    let proxy = event_loop.create_proxy();
+    let saved = geometry::load();
+    let mut builder = WindowBuilder::new()
         .with_title("marktext-rs")
         .with_inner_size(LogicalSize::new(1200.0, 800.0))
-        .with_min_inner_size(LogicalSize::new(480.0, 320.0))
-        .build(&event_loop)
-        .expect("window");
+        .with_min_inner_size(LogicalSize::new(480.0, 320.0));
+    if let Some(saved) = saved {
+        builder = builder.with_inner_size(LogicalSize::new(
+            f64::from(saved.width),
+            f64::from(saved.height),
+        ));
+        if let (Some(x), Some(y)) = (saved.x, saved.y) {
+            builder = builder.with_position(PhysicalPosition::new(x, y));
+        }
+    }
+    let window = builder.build(&event_loop).expect("window");
+    if std::env::var_os("MTX_TRACE").is_some() {
+        let size = window.inner_size();
+        eprintln!("[window] {}x{}", size.width, size.height);
+    }
     mark("window-built");
 
     let slot: Rc<RefCell<Option<wry::WebView>>> = Rc::new(RefCell::new(None));
-    let host = Rc::new(Host::new(Rc::clone(&slot), window.gtk_window().clone()));
+    let host = Rc::new(Host::new(
+        Rc::clone(&slot),
+        window.gtk_window().clone(),
+        proxy,
+    ));
 
     let ipc_host = Rc::clone(&host);
     let load_host = Rc::clone(&host);
@@ -85,27 +112,27 @@ fn main() -> wry::Result<()> {
             if !finished {
                 return;
             }
-            // С этого момента push-события доставляются сразу, а не копятся в очереди.
-            load_host.mark_document_ready();
-            let Some(path) = startup.clone() else {
-                return;
-            };
-            match files::read_text(&path) {
-                Ok(text) => {
-                    load_host.set_title_from(&path);
-                    eprintln!(
-                        "[doc] открыт: {} ({} символов)",
-                        path.display(),
-                        text.chars().count()
-                    );
-                    load_host.push(&Event::document_opened(
-                        &path.display().to_string(),
-                        text,
-                        "startup",
-                    ));
+            // Событие открытия ставится в очередь до готовности интерфейса:
+            // `app.ready` из UI доставит его, когда приёмник уже определён.
+            if let Some(path) = startup.clone() {
+                match files::read_text(&path) {
+                    Ok(text) => {
+                        load_host.set_title_from(&path);
+                        eprintln!(
+                            "[doc] открыт: {} ({} символов)",
+                            path.display(),
+                            text.chars().count()
+                        );
+                        load_host.push(&Event::document_opened(
+                            &path.display().to_string(),
+                            text,
+                            "startup",
+                        ));
+                    }
+                    Err(error) => eprintln!("[page] {}: {}", error.code, error.message),
                 }
-                Err(error) => eprintln!("[page] {}: {}", error.code, error.message),
             }
+            load_host.mark_document_ready();
         })
         .with_url(if bench {
             "mtx://localhost/index.html?bench=1"
@@ -125,19 +152,56 @@ fn main() -> wry::Result<()> {
         .default_vbox()
         .expect("tao window exposes a GTK container");
     mark("container-ready");
+
+    // §7.1: нативное меню (muda) прицеплено к контейнеру tao: строка меню
+    // занимает верх, WebView — остальное. Клик уходит в цикл событий.
+    let app_menu = menu::build();
+    let proxy = event_loop.create_proxy();
+    muda::MenuEvent::set_event_handler(Some(std::sync::Arc::new(move |event: muda::MenuEvent| {
+        let _ = proxy.send_event(UserEvent::Menu(event.id().0.clone()));
+    })));
+    app_menu
+        .init_for_gtk_window(&window.gtk_window().clone(), Some(container))
+        .expect("строка меню GTK");
+    mark("menu-built");
+
     let built = built.build_gtk(container)?;
 
     *slot.borrow_mut() = Some(built);
     mark("webview-built");
 
+    let mut last_geometry_save = Instant::now();
     event_loop.run(move |event, _, control_flow| {
         *control_flow = ControlFlow::Wait;
-        if let TaoEvent::WindowEvent {
-            event: WindowEvent::CloseRequested,
-            ..
-        } = event
-        {
-            *control_flow = ControlFlow::Exit;
+        match event {
+            TaoEvent::UserEvent(UserEvent::Menu(id)) => host.dispatch(&id),
+            TaoEvent::UserEvent(UserEvent::Quit) => {
+                geometry::save(&window);
+                *control_flow = ControlFlow::Exit;
+            }
+            TaoEvent::WindowEvent {
+                event: WindowEvent::Resized(_) | WindowEvent::Moved(_),
+                ..
+            } => {
+                if last_geometry_save.elapsed() >= Duration::from_millis(250) {
+                    geometry::save(&window);
+                    last_geometry_save = Instant::now();
+                }
+            }
+            TaoEvent::WindowEvent {
+                event: WindowEvent::CloseRequested,
+                ..
+            } => {
+                geometry::save(&window);
+                // Интерфейс проверяет несохранённые вкладки и при согласии
+                // вызывает `app.quit`; здесь только решаем, закрывать ли сразу.
+                if !host.request_close() {
+                    *control_flow = ControlFlow::Exit;
+                }
+            }
+            _ => {}
         }
+        // `app_menu` живёт столько же, сколько цикл: его Drop снимает меню с окна.
+        let _ = &app_menu;
     });
 }

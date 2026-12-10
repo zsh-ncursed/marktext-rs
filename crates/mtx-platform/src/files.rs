@@ -66,6 +66,51 @@ pub fn write_atomic(path: &Path, text: &str) -> Result<(), FileError> {
     })
 }
 
+/// Переименовывает документ в пределах его каталога, не перезаписывая чужой файл.
+pub fn rename(path: &Path, name: &str) -> Result<PathBuf, FileError> {
+    let trimmed = name.trim();
+    if trimmed.is_empty() || trimmed == "." || trimmed == ".." {
+        return Err(FileError::new("BAD_NAME", "пустое имя файла"));
+    }
+    if trimmed.contains('/') || trimmed.contains('\\') {
+        return Err(FileError::new(
+            "BAD_NAME",
+            "имя не должно содержать разделителей пути",
+        ));
+    }
+    let parent = path.parent().unwrap_or_else(|| Path::new("."));
+    let target = parent.join(trimmed);
+    if target == path {
+        return Ok(target);
+    }
+    if target.exists() {
+        return Err(FileError::new(
+            "EXISTS",
+            format!("{} уже существует", target.display()),
+        ));
+    }
+    fs::rename(path, &target)
+        .map_err(|error| FileError::new("FS_RENAME", format!("{}: {error}", path.display())))?;
+    if std::env::var_os("MTX_TRACE").is_some() {
+        eprintln!(
+            "[files] переименован: {} → {}",
+            path.display(),
+            target.display()
+        );
+    }
+    Ok(target)
+}
+
+/// Открывает каталог файла в системном менеджере (Linux: `xdg-open`).
+pub fn reveal(path: &Path) -> Result<(), FileError> {
+    let parent = path.parent().unwrap_or_else(|| Path::new("."));
+    std::process::Command::new("xdg-open")
+        .arg(parent)
+        .spawn()
+        .map(|_| ())
+        .map_err(|error| FileError::new("FS_REVEAL", format!("xdg-open: {error}")))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -99,5 +144,40 @@ mod tests {
         fs::write(&path, [0xFF, 0xFE, 0x41]).expect("seed");
         assert_eq!(read_text(&path).expect_err("must fail").code, "ENCODING");
         let _ = fs::remove_file(&path);
+    }
+
+    fn rename_dir(name: &str) -> PathBuf {
+        let dir = scratch(name);
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).expect("dir");
+        dir
+    }
+
+    #[test]
+    fn rename_moves_file_in_place() {
+        let dir = rename_dir("rename-move-dir");
+        let from = dir.join("a.md");
+        write_atomic(&from, "# a\n").expect("write");
+        let moved = rename(&from, "b.md").expect("rename");
+        assert_eq!(moved, dir.join("b.md"));
+        assert_eq!(read_text(&moved).expect("read"), "# a\n");
+        assert!(!from.exists());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn rename_refuses_paths_and_collisions() {
+        let dir = rename_dir("rename-guard-dir");
+        let from = dir.join("a.md");
+        let occupied = dir.join("b.md");
+        write_atomic(&from, "a").expect("write");
+        write_atomic(&occupied, "b").expect("write");
+        assert_eq!(
+            rename(&from, "../x.md").expect_err("slash").code,
+            "BAD_NAME"
+        );
+        assert_eq!(rename(&from, "b.md").expect_err("exists").code, "EXISTS");
+        assert_eq!(read_text(&occupied).expect("read"), "b");
+        let _ = fs::remove_dir_all(&dir);
     }
 }

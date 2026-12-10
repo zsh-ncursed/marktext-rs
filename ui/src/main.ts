@@ -1,6 +1,9 @@
 import './styles.css'
 
-import { createEditor, type EditorHandle } from './editor'
+import { redo, selectAll, undo } from '@codemirror/commands'
+import type { Compartment, EditorState } from '@codemirror/state'
+
+import { createEditor, createTabState, type EditorHandle } from './editor'
 import { LatencyMeter } from './latency'
 
 interface Reply {
@@ -17,197 +20,42 @@ interface EventMessage {
 declare global {
   interface Window {
     ipc?: { postMessage(message: string): void }
+    /** Ставится до импорта модулей; интерфейс ниже и дерево вкладок. */
+    send?: (method: string, params?: Record<string, unknown>) => Promise<Reply>
     __mtx_receive?: (message: unknown) => void
+    /** Обработчик событий ядра; до его установки события копятся. */
+    onEvent?: (event: string, payload: Record<string, unknown>) => void
+    takeEarlyEvents?: () => EventMessage[]
   }
 }
 
-const SAMPLE = [
-  '# marktext-rs',
-  '',
-  'Спайк этапа 0: **Rust-ядро** и **TypeScript-интерфейс** в системном WebView.',
-  '',
-  '## Что уже работает',
-  '',
-  '- окно открывается до загрузки JS (каркас в HTML);',
-  '- редактор CodeMirror 6 с *живой* разметкой;',
-  '- IPC-конверт `{ id, method, params }` между UI и Rust;',
-  '- `Ctrl+O` — открыть файл, `Ctrl+S` — сохранить, `Ctrl+Shift+S` — сохранить как.',
-  '',
-  '> Задержка ввода измеряется от нажатия клавиши до кадра.',
-  '',
-  '```rust',
-  'fn main() { println!("hello from core"); }',
-  '```',
-  ''
-].join('\n')
+// Мост IPC ставится до любых импортов модулей: ядро читает файл вскоре после
+// page-load-finished и не ждёт, пока кэш-источник разберётся.
+(function installBridge(): void {
+  const host = window
+  if (!host.ipc) return
+  const pending = new Map<number, (reply: Reply) => void>()
+  let requestId = 0
 
-let nextId = 1
-const pending = new Map<number, (reply: Reply) => void>()
-
-function send(method: string, params: Record<string, unknown> = {}): Promise<Reply> {
-  const id = nextId++
-  return new Promise(resolve => {
-    pending.set(id, resolve)
-    window.ipc?.postMessage(JSON.stringify({ id, method, params }))
-  })
-}
-
-function describe(reply: Reply): string {
-  if (reply.error) return `${reply.error.code}: ${reply.error.message}`
-  return ''
-}
-
-function boot(): void {
-  const host = document.getElementById('editor')
-  const status = document.getElementById('status')
-  if (!host) return
-
-  // Режим замеров: `?bench=1`. Модуль грузится динамически, чтобы его код
-  // не попадал в стартовый чанк (бюджет NFR-PERF-1).
-  if (new URLSearchParams(location.search).get('bench') === '1') {
-    void import('./bench').then(({ runBench }) => {
-      void runBench(host, payload => {
-        void send('bench.report', payload)
-      })
+  host.send = (method, params = {}) => {
+    const id = ++requestId
+    const message = JSON.stringify({ id, method, params })
+    return new Promise<Reply>(resolve => {
+      pending.set(id, resolve)
+      host.ipc?.postMessage(message)
     })
-    return
   }
 
-  // Проверка IME-композиции: `?imecheck=1`.
-  if (new URLSearchParams(location.search).get('imecheck') === '1') {
-    void import('./imecheck')
-      .then(({ runImeCheck }) => {
-        void runImeCheck(host, payload => {
-          void send('bench.report', payload)
-        })
-      })
-      .catch((error: unknown) => {
-        void send('bench.report', {
-          error: error instanceof Error ? `${error.name}: ${error.message}` : String(error)
-        })
-      })
-    return
-  }
+  // Накопленное до инициализации интерфейса: открытые файлы, команды меню.
+  const early: EventMessage[] = []
+  host.takeEarlyEvents = () => early.splice(0)
 
-  // Проверка вставки в живом WebView: `?pastecheck=1`.
-  if (new URLSearchParams(location.search).get('pastecheck') === '1') {
-    void import('./pastecheck')
-      .then(({ runPasteCheck }) => {
-        void runPasteCheck(host, payload => {
-          void send('bench.report', payload)
-        })
-      })
-      .catch((error: unknown) => {
-        // Без этого исключение в динамическом чанке теряется: отчёт просто не
-        // приходит, и причина не видна.
-        void send('bench.report', {
-          error: error instanceof Error ? `${error.name}: ${error.message}` : String(error)
-        })
-      })
-    return
-  }
-
-  let path: string | null = null
-  let dirty = false
-
-  const editor: EditorHandle = createEditor({ parent: host, doc: SAMPLE, deferLanguage: true })
-  const meter = new LatencyMeter()
-
-  const basename = (value: string): string => value.split('/').pop() ?? value
-
-  const showStatus = (note: string): void => {
-    if (!status) return
-    const name = path ? basename(path) : 'без имени'
-    const mark = dirty ? ' •' : ''
-    const { p95, count } = meter.summary()
-    const latency = count > 0 ? ` · ввод p95 ${p95.toFixed(1)} мс` : ''
-    status.textContent = `${name}${mark} · ${note}${latency}`
-  }
-
-  const setDocument = (text: string, nextPath: string | null): void => {
-    const view = editor.view
-    view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: text } })
-    path = nextPath
-    dirty = false
-    showStatus('открыт')
-  }
-
-  const openDocument = async (): Promise<void> => {
-    const reply = await send('doc.open')
-    if (reply.error) {
-      if (reply.error.code !== 'CANCELLED') showStatus(describe(reply))
-      return
-    }
-    setDocument(String(reply.ok?.text ?? ''), String(reply.ok?.path ?? ''))
-  }
-
-  const saveDocument = async (saveAs: boolean): Promise<void> => {
-    const text = editor.view.state.doc.toString()
-    const reply = path && !saveAs
-      ? await send('doc.save', { path, text })
-      : await send('doc.saveAs', { text })
-    if (reply.error) {
-      if (reply.error.code !== 'CANCELLED') showStatus(describe(reply))
-      return
-    }
-    path = String(reply.ok?.path ?? path ?? '')
-    dirty = false
-    showStatus('сохранён')
-  }
-
-  window.addEventListener(
-    'keydown',
-    event => {
-      if (!(event.ctrlKey || event.metaKey) || event.altKey) return
-      const key = event.key.toLowerCase()
-      if (key === 'o') {
-        event.preventDefault()
-        void openDocument()
-      } else if (key === 's') {
-        event.preventDefault()
-        void saveDocument(event.shiftKey)
-      }
-    },
-    { capture: true }
-  )
-
-  editor.view.dom.addEventListener('keydown', () => {
-    if (!dirty) {
-      dirty = true
-      showStatus('изменён')
-    }
-  })
-
-  window.addEventListener(
-    'keydown',
-    () => {
-      const start = performance.now()
-      requestAnimationFrame(() => {
-        meter.record(performance.now() - start)
-        if (!dirty) showStatus('ввод')
-      })
-    },
-    { capture: true }
-  )
-
-  let startupDelivered = false
-  let startupBuffer: EventMessage[] = []
-
-  const onKernelEvent = (event: string, payload: Record<string, unknown>): void => {
-    if (event !== 'doc.opened') return
-    if (!startupDelivered) {
-      // Ядро отдаёт открытый файл сразу после загрузки страницы — это может случиться
-      // раньше, чем редактор закончит инициализацию, поэтому событие ждёт в буфере.
-      startupBuffer.push({ event, payload })
-      return
-    }
-    setDocument(String(payload.text ?? ''), String(payload.path ?? ''))
-  }
-
-  window.__mtx_receive = message => {
+  host.__mtx_receive = (message: unknown) => {
     const envelope = message as Reply & Partial<EventMessage>
     if ('event' in envelope && typeof envelope.event === 'string') {
-      onKernelEvent(envelope.event, envelope.payload ?? {})
+      const event = { event: envelope.event, payload: envelope.payload ?? {} }
+      if (host.onEvent) host.onEvent(event.event, event.payload)
+      else early.push(event)
       return
     }
     const waiter = pending.get(envelope.id)
@@ -216,8 +64,788 @@ function boot(): void {
       waiter(envelope as Reply)
     }
   }
+})()
 
+const send = (method: string, params: Record<string, unknown> = {}): Promise<Reply> => {
+  const bridge = window.send
+  if (!bridge) {
+    return Promise.resolve({ id: 0, error: { code: 'NO_IPC', message: 'нет моста IPC' } })
+  }
+  return bridge(method, params)
+}
+
+const SAMPLE = [
+  '# marktext-rs',
+  '',
+  'Редактор Markdown: ядро на Rust, интерфейс на TypeScript.',
+  '',
+  '## Возможности',
+  '',
+  '- **WYSIWYG**: маркеры скрываются вне строки курсора',
+  '- *Курсив*, ~~зачёркнутый~~, `код`, [ссылки](https://example.org)',
+  '- Вкладки: Ctrl+T, Ctrl+W, Ctrl+Tab, Ctrl+1…9',
+  '- Нативное меню: Файл, Правка, Абзац, Форматирование',
+  '',
+  '> Выделите строку — маркеры появятся.',
+  '',
+  'Начните печатать…',
+  ''
+].join('\n')
+
+const describe = (reply: Reply): string =>
+  reply.error ? `${reply.error.code}: ${reply.error.message}` : 'готово'
+
+interface Tab {
+  id: number
+  path: string | null
+  name: string
+  dirty: boolean
+  state: EditorState
+  /** Compartment декораций вкладки; режим исходника переключается по вкладке. */
+  decorations: Compartment
+  sourceMode: boolean
+  /** Закреплённая вкладка: стоит в начале полосы и не закрывается случайно. */
+  pinned: boolean
+  scrollTop: number
+  /** Стартовая вкладка с примером: её заменяет первый открытый файл. */
+  initial: boolean
+}
+
+function boot(): void {
+  const host = document.getElementById('editor')
+  if (!host) return
+  if (!window.ipc) {
+    document.body.textContent = 'Нет моста IPC: страница открыта вне marktext-rs.'
+    return
+  }
+
+  // Диагностические режимы грузятся динамически и не попадают в стартовый чанк.
+  const mode = new URLSearchParams(location.search)
+  const report = (payload: Record<string, unknown>): void => {
+    void send('bench.report', payload)
+  }
+  if (mode.get('bench') === '1') {
+    void import('./bench').then(({ runBench }) => runBench(host, report))
+    return
+  }
+  if (mode.get('imecheck') === '1') {
+    void import('./imecheck').then(({ runImeCheck }) => runImeCheck(host, report))
+    return
+  }
+  if (mode.get('pastecheck') === '1') {
+    void import('./pastecheck').then(({ runPasteCheck }) => runPasteCheck(host, report))
+    return
+  }
+
+  const status = document.getElementById('status')
+  const tabsEl = document.getElementById('tabs')
+  const tabMenu = document.getElementById('tab-menu')
+  const renameLayer = document.getElementById('rename') as HTMLDivElement | null
+  const renameForm = document.getElementById('rename-form') as HTMLFormElement | null
+  const renameInput = document.getElementById('rename-input') as HTMLInputElement | null
+  let nextId = 1
+  let active: Tab | null = null
+  const tabs: Tab[] = []
+
+  const editor: EditorHandle = createEditor({
+    parent: host,
+    doc: SAMPLE,
+    deferLanguage: true,
+    onChange: () => { if (active) markDirty(active) }
+  })
+  const meter = new LatencyMeter()
+
+  // Стартовая вкладка показывает пример; первый открытый файл занимает её место.
+  const initialDocument = createTabState(SAMPLE, { onChange: () => { if (active) markDirty(active) } })
+  const initial: Tab = {
+    id: nextId++,
+    path: null,
+    name: 'untitled.md',
+    dirty: false,
+    state: initialDocument.state,
+    decorations: initialDocument.decorations,
+    sourceMode: false,
+    pinned: false,
+    scrollTop: 0,
+    initial: true
+  }
+  tabs.push(initial)
+  active = initial
+
+  const log = (message: string): void => {
+    void send('ui.log', { message })
+  }
+
+  const basename = (value: string): string => value.split('/').pop() ?? value
+  const displayName = (tab: Tab): string => tab.path ? basename(tab.path) : tab.name
+
+  const showStatus = (note: string): void => {
+    if (!status || !active) return
+    const mark = active.dirty ? ' •' : ''
+    const { p95, count } = meter.summary()
+    const latency = count > 0 ? ` · ввод p95 ${p95.toFixed(1)} мс` : ''
+    status.textContent = `${displayName(active)}${mark} · ${note}${latency}`
+  }
+
+  const updateTitle = (): void => {
+    if (!active) return
+    void send('window.title', { name: displayName(active), dirty: active.dirty })
+  }
+
+  const renderTabs = (): void => {
+    if (!tabsEl) return
+    tabsEl.replaceChildren()
+    for (const tab of tabs) {
+      const el = document.createElement('div')
+      const classes = ['tab']
+      if (tab === active) classes.push('active')
+      if (tab.dirty) classes.push('dirty')
+      if (tab.pinned) classes.push('pinned')
+      el.className = classes.join(' ')
+      el.setAttribute('role', 'tab')
+      el.setAttribute('aria-selected', tab === active ? 'true' : 'false')
+      el.title = tab.path ?? displayName(tab)
+      if (tab.pinned) {
+        const pin = document.createElement('span')
+        pin.className = 'tab-pin'
+        pin.textContent = '📌'
+        pin.setAttribute('aria-label', 'Закреплена')
+        el.append(pin)
+      }
+      const name = document.createElement('span')
+      name.className = 'tab-name'
+      name.textContent = displayName(tab)
+      const dot = document.createElement('span')
+      dot.className = 'tab-dirty'
+      dot.textContent = '•'
+      const close = document.createElement('button')
+      close.type = 'button'
+      close.className = 'tab-close'
+      close.title = 'Закрыть вкладку'
+      close.setAttribute('aria-label', `Закрыть ${displayName(tab)}`)
+      close.textContent = '×'
+      close.addEventListener('click', event => {
+        event.stopPropagation()
+        void closeTab(tab)
+      })
+      el.addEventListener('mousedown', event => {
+        if (event.button === 1) {
+          event.preventDefault()
+          if (!tab.pinned) void closeTab(tab)
+        } else if (event.button === 0) {
+          switchTo(tab)
+        }
+      })
+      el.addEventListener('contextmenu', event => {
+        event.preventDefault()
+        openTabMenu(tab, event.clientX, event.clientY)
+      })
+      el.append(dot, name, close)
+      tabsEl.append(el)
+    }
+  }
+
+  const hideTabMenu = (): void => {
+    if (tabMenu) tabMenu.hidden = true
+  }
+
+  const menuButton = (
+    label: string,
+    action: () => void,
+    disabled = false
+  ): HTMLButtonElement => {
+    const button = document.createElement('button')
+    button.type = 'button'
+    button.setAttribute('role', 'menuitem')
+    button.textContent = label
+    button.disabled = disabled
+    button.addEventListener('click', () => {
+      hideTabMenu()
+      action()
+    })
+    return button
+  }
+
+  const openTabMenu = (tab: Tab, x: number, y: number): void => {
+    if (!tabMenu) return
+    tabMenu.replaceChildren()
+    tabMenu.append(
+      menuButton('Закрыть', () => void closeTab(tab), tab.pinned),
+      menuButton(
+        'Закрыть остальные',
+        () => {
+          for (const other of [...tabs]) {
+            if (other !== tab && !other.pinned) void closeTab(other)
+          }
+        },
+        tabs.filter(other => other !== tab && !other.pinned).length === 0
+      )
+    )
+    const divider = document.createElement('hr')
+    tabMenu.append(
+      divider,
+      menuButton(tab.pinned ? 'Открепить' : 'Закрепить', () => togglePin(tab)),
+      menuButton('Скопировать путь', () => void copyPath(tab), !tab.path),
+      menuButton('Показать в проводнике', () => void reveal(tab), !tab.path),
+      menuButton('Переименовать…', () => openRename(tab)),
+      menuButton(tab.sourceMode ? 'Вернуть разметку' : 'Сменить режим', () => {
+        if (tab !== active) switchTo(tab)
+        toggleSource()
+      })
+    )
+    tabMenu.hidden = false
+    const box = tabMenu.getBoundingClientRect()
+    const left = Math.min(x, window.innerWidth - box.width - 6)
+    const top = Math.min(y, window.innerHeight - box.height - 6)
+    tabMenu.style.left = `${Math.max(4, left)}px`
+    tabMenu.style.top = `${Math.max(4, top)}px`
+    menuItems()[0]?.focus()
+  }
+
+  const menuItems = (): HTMLButtonElement[] =>
+    tabMenu ? [...tabMenu.querySelectorAll<HTMLButtonElement>('button:not(:disabled)')] : []
+
+  tabMenu?.addEventListener('keydown', event => {
+    const items = menuItems()
+    if (items.length === 0) return
+    const index = items.findIndex(item => item === document.activeElement)
+    if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+      event.preventDefault()
+      const step = event.key === 'ArrowDown' ? 1 : -1
+      items[(index + step + items.length) % items.length].focus()
+    } else if (event.key === 'Enter' || event.key === ' ') {
+      event.preventDefault()
+      const current = items[index < 0 ? 0 : index]
+      current?.click()
+    } else if (event.key === 'Escape') {
+      event.preventDefault()
+      hideTabMenu()
+      editor.view.focus()
+    }
+  })
+
+  const switchTo = (tab: Tab): void => {
+    hideTabMenu()
+    if (tab === active) return
+    if (active) {
+      active.state = editor.view.state
+      active.scrollTop = editor.view.scrollDOM.scrollTop
+    }
+    active = tab
+    editor.view.setState(tab.state)
+    editor.setDecorations(!tab.sourceMode, tab.decorations)
+    editor.view.scrollDOM.scrollTop = tab.scrollTop
+    renderTabs()
+    updateTitle()
+    showStatus(tab.sourceMode ? 'исходник' : 'готов')
+    editor.view.focus()
+  }
+
+  const markDirty = (tab: Tab): void => {
+    if (tab.dirty) return
+    tab.dirty = true
+    tab.initial = false
+    renderTabs()
+    if (tab === active) {
+      updateTitle()
+      showStatus('изменён')
+    }
+  }
+
+  const rememberActive = (): void => {
+    if (!active) return
+    active.state = editor.view.state
+    active.scrollTop = editor.view.scrollDOM.scrollTop
+  }
+
+  const addTab = (options: { text?: string; path?: string | null; name?: string }): Tab => {
+    const path = options.path ?? null
+    const tab: Tab = {
+      id: nextId++,
+      path,
+      name: options.name ?? (path ? basename(path) : 'Без имени'),
+      dirty: false,
+      state: null as unknown as EditorState,
+      decorations: null as unknown as Compartment,
+      sourceMode: false,
+      pinned: false,
+      scrollTop: 0,
+      initial: false
+    }
+    const document = createTabState(options.text ?? '', {
+      onChange: () => markDirty(tab)
+    })
+    tab.state = document.state
+    tab.decorations = document.decorations
+    rememberActive()
+    tabs.push(tab)
+    active = tab
+    editor.view.setState(tab.state)
+    editor.view.scrollDOM.scrollTop = 0
+    renderTabs()
+    updateTitle()
+    showStatus('новая вкладка')
+    editor.view.focus()
+    return tab
+  }
+
+  const removeTab = (tab: Tab): void => {
+    const index = tabs.indexOf(tab)
+    if (index < 0) return
+    tabs.splice(index, 1)
+    if (tabs.length === 0) {
+      // Последняя вкладка закрыта: остаётся пустая, окно не завершается.
+      const fresh = addTab({ text: '' })
+      fresh.name = 'Без имени'
+      renderTabs()
+      return
+    }
+    if (tab === active) {
+      const neighbour = tabs[Math.min(index, tabs.length - 1)]
+      active = null
+      switchTo(neighbour)
+    } else {
+      renderTabs()
+    }
+  }
+
+  const togglePin = (tab: Tab): void => {
+    tab.pinned = !tab.pinned
+    const index = tabs.indexOf(tab)
+    if (index >= 0) tabs.splice(index, 1)
+    if (tab.pinned) {
+      const pinnedCount = tabs.filter(other => other.pinned).length
+      tabs.splice(pinnedCount, 0, tab)
+    } else {
+      tabs.push(tab)
+    }
+    renderTabs()
+    showStatus(tab.pinned ? 'закреплена' : 'откреплена')
+  }
+
+  let renameTarget: Tab | null = null
+
+  const openRename = (tab: Tab): void => {
+    if (!renameLayer || !renameInput) return
+    renameTarget = tab
+    renameInput.value = displayName(tab)
+    renameLayer.hidden = false
+    renameInput.focus()
+    renameInput.select()
+  }
+
+  const closeRename = (): void => {
+    renameTarget = null
+    if (renameLayer) renameLayer.hidden = true
+    editor.view.focus()
+  }
+
+  const applyRename = async (): Promise<void> => {
+    const tab = renameTarget
+    if (!tab) return
+    const name = renameInput?.value.trim() ?? ''
+    if (!name || name === displayName(tab)) {
+      closeRename()
+      return
+    }
+    if (tab.path) {
+      const reply = await send('doc.rename', { path: tab.path, name })
+      if (reply.error) {
+        showStatus(describe(reply))
+        return
+      }
+      tab.path = String(reply.ok?.path ?? tab.path)
+      tab.name = basename(tab.path)
+    } else {
+      tab.name = name
+    }
+    closeRename()
+    renderTabs()
+    if (tab === active) updateTitle()
+    showStatus('переименован')
+  }
+
+  const copyPath = async (tab: Tab): Promise<void> => {
+    if (!tab.path) return
+    try {
+      await navigator.clipboard.writeText(tab.path)
+      showStatus('путь скопирован')
+    } catch {
+      const area = document.createElement('textarea')
+      area.value = tab.path
+      document.body.append(area)
+      area.select()
+      document.execCommand('copy')
+      area.remove()
+      showStatus('путь скопирован')
+    }
+  }
+
+  const reveal = async (tab: Tab): Promise<void> => {
+    if (!tab.path) return
+    const reply = await send('file.reveal', { path: tab.path })
+    showStatus(reply.error ? describe(reply) : 'каталог открыт')
+  }
+
+  const askClose = async (message: string): Promise<string> => {
+    const reply = await send('app.closeDecision', { message })
+    if (reply.error) return 'cancel'
+    return String(reply.ok?.choice ?? 'cancel')
+  }
+
+  const closeTab = async (tab: Tab): Promise<void> => {
+    if (tab.pinned) {
+      showStatus('вкладка закреплена')
+      return
+    }
+    if (tab.dirty) {
+      const choice = await askClose(`Вкладка «${displayName(tab)}» изменена.`)
+      if (choice === 'cancel') return
+      if (choice === 'save' && !(await saveTab(tab))) return
+    }
+    removeTab(tab)
+    log(`tabs: осталось ${tabs.length}`)
+  }
+
+  const saveTab = async (tab: Tab): Promise<boolean> => {
+    const state = tab === active ? editor.view.state : tab.state
+    const text = state.doc.toString()
+    const reply = tab.path
+      ? await send('doc.save', { path: tab.path, text })
+      : await send('doc.saveAs', { text })
+    if (reply.error) {
+      if (reply.error.code !== 'CANCELLED') showStatus(describe(reply))
+      return false
+    }
+    tab.path = String(reply.ok?.path ?? tab.path ?? '')
+    tab.name = basename(tab.path)
+    tab.dirty = false
+    renderTabs()
+    if (tab === active) {
+      updateTitle()
+      showStatus('сохранён')
+    }
+    return true
+  }
+
+  const saveActive = async (saveAs: boolean): Promise<void> => {
+    if (!active) return
+    if (saveAs && active.path) active.path = null
+    if (saveAs) active.name = 'Без имени'
+    await saveTab(active)
+  }
+
+  const focusExisting = (path: string): boolean => {
+    const found = tabs.find(tab => tab.path === path)
+    if (!found) return false
+    switchTo(found)
+    return true
+  }
+
+  const openViaDialog = async (): Promise<void> => {
+    const reply = await send('doc.open')
+    if (reply.error) {
+      if (reply.error.code !== 'CANCELLED') showStatus(describe(reply))
+      return
+    }
+    const path = String(reply.ok?.path ?? '')
+    const text = String(reply.ok?.text ?? '')
+    if (focusExisting(path)) return
+    const replacement = tabs.length === 1 && tabs[0].initial && !tabs[0].dirty
+    const loaded = createTabState(text, { onChange: () => { if (active) markDirty(active) } })
+    if (replacement) {
+      const tab = tabs[0]
+      tab.path = path
+      tab.name = basename(path)
+      tab.dirty = false
+      tab.initial = false
+      tab.state = loaded.state
+      tab.decorations = loaded.decorations
+      active = tab
+      editor.view.setState(tab.state)
+      renderTabs()
+      updateTitle()
+      showStatus('открыт')
+      return
+    }
+    addTab({ text, path })
+    log(`tabs: открыт ${path}`)
+  }
+
+  const formatBlock = (kind: 'h1' | 'h2' | 'h3' | 'h4' | 'h5' | 'h6' | 'paragraph' | 'quote' | 'ul' | 'ol' | 'task'): void => {
+    const view = editor.view
+    const { from, to } = view.state.selection.main
+    const first = view.state.doc.lineAt(from).number
+    const last = view.state.doc.lineAt(to).number
+    const changes: { from: number; to: number; insert: string }[] = []
+    let listIndex = 1
+    for (let number = first; number <= last; number += 1) {
+      const line = view.state.doc.line(number)
+      const match = line.text.match(/^(\s*)(?:#{1,6}\s+|>\s?|[-*+]\s+(?:\[[ x]\]\s+)?|\d+\.\s+)?/)
+      const indent = match?.[1] ?? ''
+      const body = line.text.slice(match?.[0].length ?? 0)
+      let prefix = ''
+      if (kind === 'paragraph') prefix = ''
+      else if (kind === 'quote') prefix = '> '
+      else if (kind === 'ul') prefix = '- '
+      else if (kind === 'task') prefix = '- [ ] '
+      else if (kind === 'ol') prefix = `${listIndex++}. `
+      else prefix = `${'#'.repeat(Number(kind.slice(1)))} `
+      changes.push({ from: line.from, to: line.to, insert: indent + prefix + body })
+    }
+    view.dispatch({ changes, scrollIntoView: true })
+    editor.view.focus()
+    if (active) markDirty(active)
+  }
+
+  const toggleInline = (marker: string): void => {
+    const view = editor.view
+    const { from, to } = view.state.selection.main
+    const text = view.state.doc.sliceString(from, to)
+    if (text.startsWith(marker) && text.endsWith(marker) && text.length >= marker.length * 2) {
+      const inner = text.slice(marker.length, text.length - marker.length)
+      view.dispatch({
+        changes: { from, to, insert: inner },
+        selection: { anchor: from, head: from + inner.length }
+      })
+    } else {
+      const insert = marker + text + marker
+      view.dispatch({
+        changes: { from, to, insert },
+        selection: text
+          ? { anchor: from + marker.length, head: from + marker.length + text.length }
+          : { anchor: from + marker.length }
+      })
+    }
+    editor.view.focus()
+    if (active) markDirty(active)
+  }
+
+  const insertLink = (): void => {
+    const view = editor.view
+    const { from, to } = view.state.selection.main
+    const text = view.state.doc.sliceString(from, to) || 'текст'
+    const insert = `[${text}]()`
+    view.dispatch({
+      changes: { from, to, insert },
+      selection: { anchor: from + insert.length - 1 }
+    })
+    editor.view.focus()
+    if (active) markDirty(active)
+  }
+
+  const copySelection = async (cut: boolean): Promise<void> => {
+    const view = editor.view
+    const { from, to } = view.state.selection.main
+    const text = view.state.doc.sliceString(from, to)
+    try {
+      await navigator.clipboard.writeText(text)
+      if (cut && text) view.dispatch({ changes: { from, to, insert: '' }, selection: { anchor: from } })
+      if (cut && active) markDirty(active)
+    } catch {
+      showStatus('буфер обмена недоступен')
+    }
+  }
+
+  const pasteFromClipboard = async (): Promise<void> => {
+    try {
+      const text = await navigator.clipboard.readText()
+      if (!text) return
+      const view = editor.view
+      const { from, to } = view.state.selection.main
+      view.dispatch({ changes: { from, to, insert: text }, selection: { anchor: from + text.length } })
+      if (active) markDirty(active)
+    } catch {
+      showStatus('буфер обмена недоступен')
+    }
+  }
+
+  const toggleSource = (): void => {
+    if (!active) return
+    active.sourceMode = !active.sourceMode
+    editor.setDecorations(!active.sourceMode, active.decorations)
+    showStatus(active.sourceMode ? 'исходник' : 'готов')
+    editor.view.focus()
+  }
+
+  const requestCloseWindow = async (): Promise<void> => {
+    const dirty = tabs.filter(tab => tab.dirty)
+    if (dirty.length > 0) {
+      const choice = await askClose(
+        dirty.length === 1
+          ? `Вкладка «${displayName(dirty[0])}» изменена. Закрыть окно?`
+          : `Несохранённых вкладок: ${dirty.length}. Закрыть окно?`
+      )
+      if (choice === 'cancel') return
+      if (choice === 'save') {
+        for (const tab of dirty) {
+          if (!(await saveTab(tab))) return
+        }
+      }
+    }
+    void send('app.quit')
+  }
+
+  const dispatchCommand = (id: string): void => {
+    switch (id) {
+      case 'tabs.new': addTab({ text: '' }); break
+      case 'tabs.close': if (active) void closeTab(active); break
+      case 'file.open': void openViaDialog(); break
+      case 'file.save': void saveActive(false); break
+      case 'file.saveAs': void saveActive(true); break
+      case 'app.closeRequested': void requestCloseWindow(); break
+      case 'app.quit': void requestCloseWindow(); break
+      case 'edit.undo': undo(editor.view); editor.view.focus(); break
+      case 'edit.redo': redo(editor.view); editor.view.focus(); break
+      case 'edit.selectAll': selectAll(editor.view); editor.view.focus(); break
+      case 'edit.cut': void copySelection(true); break
+      case 'edit.copy': void copySelection(false); break
+      case 'edit.paste': void pasteFromClipboard(); break
+      case 'format.bold': toggleInline('**'); break
+      case 'format.italic': toggleInline('*'); break
+      case 'format.strike': toggleInline('~~'); break
+      case 'format.code': toggleInline('`'); break
+      case 'format.link': insertLink(); break
+      case 'paragraph.paragraph': formatBlock('paragraph'); break
+      case 'paragraph.quote': formatBlock('quote'); break
+      case 'paragraph.ul': formatBlock('ul'); break
+      case 'paragraph.ol': formatBlock('ol'); break
+      case 'paragraph.task': formatBlock('task'); break
+      case 'paragraph.h1': formatBlock('h1'); break
+      case 'paragraph.h2': formatBlock('h2'); break
+      case 'paragraph.h3': formatBlock('h3'); break
+      case 'paragraph.h4': formatBlock('h4'); break
+      case 'paragraph.h5': formatBlock('h5'); break
+      case 'paragraph.h6': formatBlock('h6'); break
+      case 'view.source': toggleSource(); break
+      case 'view.tabs':
+        document.body.classList.toggle('tabs-hidden')
+        break
+      case 'theme.light': document.documentElement.dataset.theme = 'light'; break
+      case 'theme.dark': document.documentElement.dataset.theme = 'dark'; break
+      case 'theme.system': delete document.documentElement.dataset.theme; break
+      case 'window.close': void requestCloseWindow(); break
+      default: log(`неизвестная команда: ${id}`)
+    }
+  }
+
+  window.addEventListener(
+    'keydown',
+    event => {
+      const mod = event.ctrlKey || event.metaKey
+      if (!mod) return
+      const key = event.key
+      if (key === 'Tab') {
+        event.preventDefault()
+        event.stopPropagation()
+        if (!active || tabs.length < 2) return
+        const index = tabs.indexOf(active)
+        const step = event.shiftKey ? -1 : 1
+        switchTo(tabs[(index + step + tabs.length) % tabs.length])
+        return
+      }
+      if (event.ctrlKey && event.shiftKey && key.toLowerCase() === 'm' && active) {
+        event.preventDefault()
+        const element = tabsEl?.querySelector('.tab.active')
+        const rect = element?.getBoundingClientRect()
+        openTabMenu(active, rect ? rect.left + 24 : 90, rect ? rect.bottom : 70)
+        return
+      }
+      const lower = key.toLowerCase()
+      if (lower === 't' && !event.shiftKey) {
+        event.preventDefault()
+        addTab({ text: '' })
+      } else if (lower === 'w' && !event.shiftKey) {
+        event.preventDefault()
+        if (active) void closeTab(active)
+      } else if (lower === 'o' && !event.shiftKey) {
+        event.preventDefault()
+        void openViaDialog()
+      } else if (lower === 's') {
+        event.preventDefault()
+        void saveActive(event.shiftKey)
+      } else if (lower === 'q' && !event.shiftKey) {
+        event.preventDefault()
+        void requestCloseWindow()
+      } else if (lower === 'e' && !event.shiftKey) {
+        event.preventDefault()
+        toggleSource()
+      } else if (/^[1-9]$/.test(key) && !event.shiftKey) {
+        const target = tabs[Number(key) - 1]
+        if (target) {
+          event.preventDefault()
+          switchTo(target)
+        }
+      }
+    },
+    { capture: true }
+  )
+
+  document.getElementById('new-tab')?.addEventListener('click', () => addTab({ text: '' }))
+
+  document.addEventListener('mousedown', event => {
+    const target = event.target as Node | null
+    if (tabMenu && !tabMenu.hidden && target && !tabMenu.contains(target)) hideTabMenu()
+  })
+  document.addEventListener('keydown', event => {
+    if (event.key === 'Escape' && tabMenu && !tabMenu.hidden) {
+      event.preventDefault()
+      hideTabMenu()
+    }
+  }, { capture: true })
+  window.addEventListener('blur', hideTabMenu)
+  window.addEventListener('resize', hideTabMenu)
+
+  renameForm?.addEventListener('submit', event => {
+    event.preventDefault()
+    void applyRename()
+  })
+  document.getElementById('rename-cancel')?.addEventListener('click', closeRename)
+  renameLayer?.addEventListener('mousedown', event => {
+    if (event.target === renameLayer) closeRename()
+  })
+
+  editor.view.dom.addEventListener('keydown', () => {
+    const start = performance.now()
+    requestAnimationFrame(() => {
+      meter.record(performance.now() - start)
+      if (active && !active.dirty) showStatus('ввод')
+    })
+  })
+
+  renderTabs()
   showStatus('готов')
+  updateTitle()
+
+  const onKernelEvent = (event: string, payload: Record<string, unknown>): void => {
+    if (event === 'command.execute') {
+      dispatchCommand(String(payload.id ?? ''))
+      return
+    }
+    if (event !== 'doc.opened') return
+    const path = String(payload.path ?? '')
+    const text = String(payload.text ?? '')
+    if (focusExisting(path)) return
+    const replacement = tabs.length === 1 && tabs[0].initial && !tabs[0].dirty
+    if (replacement) {
+      const document = createTabState(text, { onChange: () => { if (active) markDirty(active) } })
+      const tab = tabs[0]
+      tab.path = path
+      tab.name = basename(path)
+      tab.dirty = false
+      tab.initial = false
+      tab.state = document.state
+      tab.decorations = document.decorations
+      active = tab
+      editor.view.setState(tab.state)
+      renderTabs()
+      updateTitle()
+      showStatus('открыт')
+      return
+    }
+    addTab({ text, path })
+  }
+
 
   // Первый кадр подтверждает, что WebView действительно рисует. Если окно
   // перекрыто или свёрнуто, WebKit душит requestAnimationFrame, поэтому
@@ -235,8 +863,9 @@ function boot(): void {
   requestAnimationFrame(() => requestAnimationFrame(signalReady))
   window.setTimeout(signalReady, 250)
 
-  startupDelivered = true
-  for (const buffered of startupBuffer.splice(0)) onKernelEvent(buffered.event, buffered.payload)
+  // Только теперь интерфейс принимает события: забираем накопленное мостом.
+  window.onEvent = onKernelEvent
+  for (const event of window.takeEarlyEvents?.() ?? []) onKernelEvent(event.event, event.payload)
 }
 
 if (document.readyState === 'loading') {
