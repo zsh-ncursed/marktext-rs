@@ -787,6 +787,10 @@ function boot(): void {
     }
   }
 
+  window.addEventListener('marktext:command', event => {
+    dispatchCommand((event as CustomEvent<string>).detail)
+  })
+
   window.addEventListener(
     'keydown',
     event => {

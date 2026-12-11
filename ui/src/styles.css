@@ -41,3 +41,17 @@
 }
 
 #editor .cm-selectionBackground { background: rgba(47, 111, 235, 0.18); }
+
+/* Панель форматирования при выделении текста (FR-EDIT-3). */
+#format-toolbar {
+  position: fixed; z-index: 25; display: flex; gap: 2px; padding: 4px;
+  background: var(--bar); border: 1px solid var(--line); border-radius: 8px;
+  box-shadow: 0 6px 20px rgb(0 0 0 / 0.16); user-select: none;
+}
+#format-toolbar[hidden] { display: none; }
+#format-toolbar button {
+  min-width: 28px; height: 26px; padding: 0 7px; border: 0; border-radius: 5px;
+  background: transparent; color: var(--fg); font: 600 12px/1 system-ui, sans-serif;
+  cursor: pointer;
+}
+#format-toolbar button:hover { background: var(--line); }

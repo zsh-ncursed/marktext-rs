@@ -179,5 +179,7 @@ function linkRange(state: EditorState, from: number, to: number, image: boolean)
 
 /** Применяет подготовленную транзакцию к редактору. */
 export function applyFormat(view: EditorView, spec: FormatSpec): void {
-  view.dispatch({ ...spec, scrollIntoView: true })
+  // Отдельный userEvent не даёт форматированию слипнуться с соседним вводом
+  // в одну undo-группу (FR-EDIT-4).
+  view.dispatch({ ...spec, userEvent: 'input.format', scrollIntoView: true })
 }
