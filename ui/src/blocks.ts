@@ -41,3 +41,46 @@ export function blockInsertSpec(
     selection: EditorSelection.create([EditorSelection.cursor(from + separator.length + caret)])
   }
 }
+
+/**
+ * Перемещает блок строк на одну позицию вверх/вниз (Alt+↑/↓; drag&drop
+ * выделения уже встроен в CodeMirror). Возвращает `null`, если двигать некуда.
+ */
+export function moveLinesSpec(
+  state: EditorState,
+  direction: -1 | 1
+): { changes: { from: number; to: number; insert: string }[]; selection: EditorSelection } | null {
+  const selection = state.selection.main
+  const doc = state.doc
+  const first = doc.lineAt(selection.from).number
+  const last = doc.lineAt(selection.to).number
+  const line = (number: number) => doc.line(number)
+
+  let from: number
+  let to: number
+  let insert: string
+  let anchor: number
+
+  if (direction === -1 && first > 1) {
+    const adjacent = line(first - 1)
+    const block = doc.sliceString(line(first).from, line(last).to)
+    from = adjacent.from
+    to = line(last).to
+    insert = `${block}\n${adjacent.text}`
+    anchor = from
+  } else if (direction === 1 && last < doc.lines) {
+    const adjacent = line(last + 1)
+    const block = doc.sliceString(line(first).from, line(last).to)
+    from = line(first).from
+    to = line(last + 1).to
+    insert = `${adjacent.text}\n${block}`
+    anchor = from + adjacent.text.length + 1
+  } else {
+    return null
+  }
+
+  return {
+    changes: [{ from, to, insert }],
+    selection: EditorSelection.create([EditorSelection.cursor(anchor)])
+  }
+}

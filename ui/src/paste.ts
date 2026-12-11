@@ -13,6 +13,9 @@
 /** Сколько символов HTML считаем «настоящим» форматированием, а не обёрткой. */
 const MIN_HTML_LENGTH = 8
 
+/** Режим вставки (FR-EDIT-7): авто, принудительный Markdown или plain text. */
+export type PasteMode = 'auto' | 'markdown' | 'plain'
+
 export interface PastePayload {
   html: string | null
   text: string | null
@@ -107,14 +110,35 @@ export async function htmlToMarkdown(html: string): Promise<string | null> {
   return markdown.replace(/\n{3,}/g, '\n\n').trim()
 }
 
+/** Примитивный HTML → текст без разметки: для режима plain text. */
+export function htmlToText(html: string): string {
+  const cleaned = cleanHtml(html)
+  const plain = cleaned
+    .replace(/<br\s*\/?>/gi, '\n')
+    .replace(/<\/(p|div|li|tr|h[1-6]|blockquote)>/gi, '\n')
+    .replace(/<[^>]+>/g, '')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim()
+  return normalizeNewlines(plain)
+}
+
 /**
  * Решает, что вставить, и возвращает готовый Markdown.
  * `null` означает «пусть CodeMirror обработает вставку сам».
  */
-export async function resolvePaste(payload: PastePayload): Promise<string | null> {
-  if (shouldConvertHtml(payload)) {
-    const markdown = await htmlToMarkdown(payload.html!)
-    if (markdown) return markdown
+export async function resolvePaste(
+  payload: PastePayload,
+  mode: PasteMode = 'auto'
+): Promise<string | null> {
+  if (mode === 'plain') {
+    const text = payload.text ?? (payload.html ? htmlToText(payload.html) : null)
+    return text ? normalizeNewlines(text) : null
+  }
+  if (mode === 'markdown' || shouldConvertHtml(payload)) {
+    if (payload.html) {
+      const markdown = await htmlToMarkdown(payload.html)
+      if (markdown) return markdown
+    }
   }
   if (payload.text) return normalizeNewlines(payload.text)
   return null

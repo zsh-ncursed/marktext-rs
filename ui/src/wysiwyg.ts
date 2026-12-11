@@ -354,5 +354,45 @@ export function linkClickHandler() {
   })
 }
 
+/** Метаданные картинки под курсором: диапазон пути и сам путь. */
+export interface ImageTarget {
+  from: number
+  to: number
+  alt: string
+  target: string
+}
+
+/** Находит картинку в позиции `pos` и возвращает диапазон её пути. */
+export function imageAt(state: EditorState, pos: number): ImageTarget | null {
+  let node: SyntaxNode | null = syntaxTree(state).resolveInner(pos, 1)
+  while (node && node.name !== 'Image') node = node.parent
+  if (!node) return null
+
+  const parts = imageParts(state, node)
+  const hide = linkHideRanges(state, node)
+  if (!parts || !hide) return null
+  const suffix = state.doc.sliceString(hide[1][0], hide[1][1])
+  if (!suffix.startsWith('](') || !suffix.endsWith(')')) return null
+  return { from: hide[1][0] + 2, to: hide[1][1] - 1, alt: parts.alt, target: parts.target }
+}
+
+/** Клик по отрендеренной картинке открывает диалог правки пути (FR-EDIT-10). */
+export function imageClickHandler() {
+  return EditorView.domEventHandlers({
+    click(event, view) {
+      if (event.ctrlKey || event.metaKey || event.button !== 0) return false
+      const target = event.target
+      if (!(target instanceof HTMLElement) || !target.closest('.cm-image')) return false
+      const pos = view.posAtCoords({ x: event.clientX, y: event.clientY })
+      if (pos === null) return false
+      const info = imageAt(view.state, pos)
+      if (!info) return false
+      event.preventDefault()
+      window.dispatchEvent(new CustomEvent<ImageTarget>('marktext:image', { detail: info }))
+      return true
+    }
+  })
+}
+
 /** Рабочий режим: то, что подключается в приложении. */
 export const liveMarkdown = createLiveMarkdown('full')

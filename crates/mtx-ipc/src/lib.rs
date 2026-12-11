@@ -136,6 +136,8 @@ pub enum Kind {
     OpenUrl {
         url: String,
     },
+    /// Диалог выбора картинки; возвращает путь или CANCELLED.
+    ImgPick,
     /// Заголовок окна: имя активной вкладки и признак несохранённых правок.
     WindowTitle {
         name: String,
@@ -239,6 +241,7 @@ pub fn parse(raw: &str) -> Parsed {
                 return Parsed::Rejected(reply);
             }
         },
+        "img.pick" => Kind::ImgPick,
         "app.closeDecision" => match text(&request.params, "message") {
             Ok(message) => Kind::CloseDecision { message },
             Err(mut reply) => {
@@ -445,6 +448,10 @@ mod tests {
                 text: "# Заголовок".into()
             }
         );
+        let Parsed::Command(command) = parse(r#"{"id":8,"method":"img.pick"}"#) else {
+            panic!("ожидалась команда");
+        };
+        assert_eq!(command.kind, Kind::ImgPick);
     }
 
     #[test]

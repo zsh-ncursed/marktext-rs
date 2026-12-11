@@ -9,6 +9,7 @@ import { applyFormat, formatSelection, insertLinkSelection, type InlineKind } fr
 import { setDocumentPath } from './images'
 import { LatencyMeter } from './latency'
 import { extractOutline } from './outline'
+import type { ImageTarget } from './wysiwyg'
 import {
   columnAt,
   deleteColumn,
@@ -196,6 +197,11 @@ function boot(): void {
   const renameLayer = document.getElementById('rename') as HTMLDivElement | null
   const renameForm = document.getElementById('rename-form') as HTMLFormElement | null
   const renameInput = document.getElementById('rename-input') as HTMLInputElement | null
+  const imageDialog = document.getElementById('image-dialog')
+  const imageForm = document.getElementById('image-form') as HTMLFormElement | null
+  const imageInput = document.getElementById('image-input') as HTMLInputElement | null
+  const imagePick = document.getElementById('image-pick')
+  let imageTarget: { from: number; to: number } | null = null
   let nextId = 1
   let active: Tab | null = null
   const tabs: Tab[] = []
@@ -930,6 +936,7 @@ function boot(): void {
       case 'edit.copyHtml': void copyHtmlSelection(false); break
       case 'edit.copyRich': void copyHtmlSelection(true); break
       case 'edit.paste': void pasteFromClipboard(); break
+      case 'edit.pastePlain': void pasteFromClipboard(); break
       case 'format.bold': applyInline('bold'); break
       case 'format.italic': applyInline('italic'); break
       case 'format.underline': applyInline('underline'); break
@@ -1106,6 +1113,11 @@ function boot(): void {
       event.preventDefault()
       hideInsertMenu()
     }
+    if (event.key === 'Escape' && imageDialog && !imageDialog.hidden) {
+      event.preventDefault()
+      closeImageDialog()
+      editor.view.focus()
+    }
   }, { capture: true })
   window.addEventListener('blur', hideTabMenu)
   window.addEventListener('resize', hideTabMenu)
@@ -1119,6 +1131,59 @@ function boot(): void {
   document.getElementById('rename-cancel')?.addEventListener('click', closeRename)
   renameLayer?.addEventListener('mousedown', event => {
     if (event.target === renameLayer) closeRename()
+  })
+
+  const closeImageDialog = (): void => {
+    if (imageDialog) imageDialog.hidden = true
+    imageTarget = null
+  }
+
+  const openImageDialog = (info: ImageTarget): void => {
+    imageTarget = { from: info.from, to: info.to }
+    if (imageInput) {
+      imageInput.value = info.target
+      imageInput.focus()
+      imageInput.select()
+    }
+    if (imageDialog) imageDialog.hidden = false
+  }
+
+  window.addEventListener('marktext:image', event => {
+    openImageDialog((event as CustomEvent<ImageTarget>).detail)
+  })
+
+  imageForm?.addEventListener('submit', event => {
+    event.preventDefault()
+    if (!imageTarget) return
+    const value = (imageInput?.value ?? '').trim()
+    if (!value) {
+      showStatus('пустой путь картинки')
+      return
+    }
+    const view = editor.view
+    view.dispatch({
+      changes: { from: imageTarget.from, to: imageTarget.to, insert: value },
+      userEvent: 'input.image',
+      scrollIntoView: true
+    })
+    view.focus()
+    if (active) markDirty(active)
+    closeImageDialog()
+  })
+
+  imagePick?.addEventListener('click', () => {
+    void send('img.pick').then(reply => {
+      if (reply.error) {
+        if (reply.error.code !== 'CANCELLED') showStatus(describe(reply))
+        return
+      }
+      if (imageInput) imageInput.value = String(reply.ok?.path ?? '')
+    })
+  })
+
+  document.getElementById('image-cancel')?.addEventListener('click', closeImageDialog)
+  imageDialog?.addEventListener('mousedown', event => {
+    if (event.target === imageDialog) closeImageDialog()
   })
 
   editor.view.dom.addEventListener('keydown', () => {

@@ -144,6 +144,12 @@ pub fn build() -> (Menu, Checks) {
     );
     item(
         &edit,
+        "edit.pastePlain",
+        "Вставить как plain text",
+        Some((Modifiers::CONTROL | Modifiers::SHIFT, Code::KeyV)),
+    );
+    item(
+        &edit,
         "edit.selectAll",
         "Выделить всё",
         Some((Modifiers::CONTROL, Code::KeyA)),

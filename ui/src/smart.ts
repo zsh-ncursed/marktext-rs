@@ -2,6 +2,7 @@ import { EditorSelection, type EditorState } from '@codemirror/state'
 import { EditorView, keymap, type KeyBinding } from '@codemirror/view'
 
 import type { FormatSpec } from './format'
+import { moveLinesSpec } from './blocks'
 
 /** Пары, которые редактор закрывает автоматически. */
 const PAIRS: Record<string, string> = {
@@ -146,6 +147,14 @@ const keys: KeyBinding[] = [
   {
     key: 'Backspace',
     run: view => runSpec(view, smartBackspace(view.state), 'delete.backward')
+  },
+  {
+    key: 'Alt-ArrowUp',
+    run: view => runSpec(view, moveLinesSpec(view.state, -1), 'move.line')
+  },
+  {
+    key: 'Alt-ArrowDown',
+    run: view => runSpec(view, moveLinesSpec(view.state, 1), 'move.line')
   }
 ]
 

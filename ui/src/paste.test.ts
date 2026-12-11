@@ -166,3 +166,26 @@ describe('readPastePayload', () => {
     expect(readPastePayload(null)).toEqual({ html: null, text: null, hasImage: false })
   })
 })
+
+describe('resolvePaste plain text', () => {
+  it('вставляет text/plain без конвертации HTML', async () => {
+    const result = await resolvePaste(
+      { html: '<b>жирный</b>', text: 'жирный', hasImage: false },
+      'plain'
+    )
+    expect(result).toBe('жирный')
+  })
+
+  it('снимает разметку, когда есть только HTML', async () => {
+    const result = await resolvePaste({ html: '<p>один<br>два</p>', text: null, hasImage: false }, 'plain')
+    expect(result).toBe('один\nдва')
+  })
+
+  it('режим markdown форсирует конвертацию обёртки', async () => {
+    const result = await resolvePaste(
+      { html: '<span>текст</span>', text: 'текст', hasImage: false },
+      'markdown'
+    )
+    expect(result).toBe('текст')
+  })
+})

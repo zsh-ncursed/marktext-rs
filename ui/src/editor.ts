@@ -9,7 +9,13 @@ import { EditorView, drawSelection, keymap } from '@codemirror/view'
 import { readPastePayload, resolvePaste } from './paste'
 import { smartTyping } from './smart'
 import { formatToolbar } from './toolbar'
-import { createLiveMarkdown, linkClickHandler, taskClickHandler, type DecorationMode } from './wysiwyg'
+import {
+  createLiveMarkdown,
+  imageClickHandler,
+  linkClickHandler,
+  taskClickHandler,
+  type DecorationMode
+} from './wysiwyg'
 
 export interface EditorOptions {
   parent: HTMLElement
@@ -78,8 +84,11 @@ function pasteHandler(event: ClipboardEvent, view: EditorView): boolean {
   const at = view.state.selection.main
   const docVersion = view.state.doc.length
   const selectionVersion = `${at.from}:${at.to}`
+  // Ctrl+Shift+V — вставить как plain text, минуя конвертацию HTML.
+  const modifiers = event as unknown as { ctrlKey?: boolean; shiftKey?: boolean }
+  const mode: 'auto' | 'plain' = modifiers.ctrlKey && modifiers.shiftKey ? 'plain' : 'auto'
 
-  void resolvePaste(payload).then(markdown => {
+  void resolvePaste(payload, mode).then(markdown => {
     if (markdown === null) return
     // Пока грузился конвертер, пользователь мог продолжить печатать: вставляем
     // только если выделение и длина документа не изменились.
@@ -114,6 +123,7 @@ function baseExtensions(
     ...smartTyping(),
     taskClickHandler(),
     linkClickHandler(),
+    imageClickHandler(),
     formatToolbar(),
     keymap.of([...defaultKeymap, ...historyKeymap])
   ]

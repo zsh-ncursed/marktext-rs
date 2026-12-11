@@ -306,6 +306,10 @@ impl Host {
                 Ok(()) => Reply::ok(id, json!({ "opened": url })),
                 Err(error) => Reply::err(id, error.code, error.message),
             },
+            Kind::ImgPick => match crate::dialog::pick_image(self.window.upcast_ref()) {
+                Some(path) => Reply::ok(id, json!({ "path": path.display().to_string() })),
+                None => Reply::err(id, "CANCELLED", "диалог закрыт без выбора"),
+            },
             Kind::WindowTitle { name, dirty } => {
                 self.set_title(&name, dirty);
                 Reply::ok(id, json!({ "title": name }))

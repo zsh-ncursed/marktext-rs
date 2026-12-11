@@ -6,7 +6,7 @@ import { GFM } from '@lezer/markdown'
 import { afterEach, describe, expect, it } from 'vitest'
 
 import { setDocumentPath } from './images'
-import { buildDecorations, linkHideRanges, linkUrlAt, taskToggleSpec } from './wysiwyg'
+import { buildDecorations, imageAt, linkHideRanges, linkUrlAt, taskToggleSpec } from './wysiwyg'
 
 afterEach(() => setDocumentPath(null))
 
@@ -246,5 +246,19 @@ describe('Ctrl+Click по ссылкам', () => {
   it('возвращает null вне ссылки', () => {
     const state = makeState('обычный текст')
     expect(linkUrlAt(state, 4)).toBeNull()
+  })
+})
+
+describe('imageAt', () => {
+  it('находит диапазон пути локальной картинки', () => {
+    const doc = '![схема](./pic.png)'
+    const state = makeState(doc)
+    const info = imageAt(state, doc.indexOf('pic') + 1)
+    expect(info).toMatchObject({ alt: 'схема', target: './pic.png' })
+    expect(doc.slice(info?.from, info?.to)).toBe('./pic.png')
+  })
+
+  it('возвращает null вне картинки', () => {
+    expect(imageAt(makeState('обычный текст'), 4)).toBeNull()
   })
 })
