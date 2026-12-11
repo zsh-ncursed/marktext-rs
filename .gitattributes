@@ -1,0 +1,2 @@
+# Upstream conformance fixtures preserve their original whitespace exactly.
+tests/conformance/*.txt -whitespace

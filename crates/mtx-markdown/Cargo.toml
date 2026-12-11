@@ -1,0 +1,12 @@
+[package]
+name = "mtx-markdown"
+description = "Авторитетный парсер и сериализатор Markdown для marktext-rs"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+comrak = "1.4"
+serde = { workspace = true }
+serde_json = { workspace = true }

@@ -1,0 +1,133 @@
+[
+  {
+    "profile": "commonmark",
+    "source": "commonmark-0.31-spec.txt",
+    "total": 652,
+    "passed": 652,
+    "failed": 0,
+    "percent": 100.0,
+    "failures": []
+  },
+  {
+    "profile": "gfm",
+    "source": "gfm-spec.txt",
+    "total": 672,
+    "passed": 656,
+    "failed": 16,
+    "percent": 97.61904761904762,
+    "failures": [
+      {
+        "example": 279,
+        "line": 5109,
+        "markdown": "- [ ] foo\n- [x] bar\n",
+        "expected": "<ul>\n<li><input disabled=\"\" type=\"checkbox\"> foo</li>\n<li><input checked=\"\" disabled=\"\" type=\"checkbox\"> bar</li>\n</ul>\n",
+        "actual": "<ul>\n<li><input type=\"checkbox\" disabled=\"\" /> foo</li>\n<li><input type=\"checkbox\" checked=\"\" disabled=\"\" /> bar</li>\n</ul>\n"
+      },
+      {
+        "example": 280,
+        "line": 5121,
+        "markdown": "- [x] foo\n  - [ ] bar\n  - [x] baz\n- [ ] bim\n",
+        "expected": "<ul>\n<li><input checked=\"\" disabled=\"\" type=\"checkbox\"> foo\n<ul>\n<li><input disabled=\"\" type=\"checkbox\"> bar</li>\n<li><input checked=\"\" disabled=\"\" type=\"checkbox\"> baz</li>\n</ul>\n</li>\n<li><input disabled=\"\" type=\"checkbox\"> bim</li>\n</ul>\n",
+        "actual": "<ul>\n<li><input type=\"checkbox\" checked=\"\" disabled=\"\" /> foo\n<ul>\n<li><input type=\"checkbox\" disabled=\"\" /> bar</li>\n<li><input type=\"checkbox\" checked=\"\" disabled=\"\" /> baz</li>\n</ul>\n</li>\n<li><input type=\"checkbox\" disabled=\"\" /> bim</li>\n</ul>\n"
+      },
+      {
+        "example": 398,
+        "line": 6927,
+        "markdown": "__foo, __bar__, baz__\n",
+        "expected": "<p><strong>foo, bar, baz</strong></p>\n",
+        "actual": "<p><strong>foo, <strong>bar</strong>, baz</strong></p>\n"
+      },
+      {
+        "example": 426,
+        "line": 7198,
+        "markdown": "foo******bar*********baz\n",
+        "expected": "<p>foo<strong>bar</strong>***baz</p>\n",
+        "actual": "<p>foo<strong><strong><strong>bar</strong></strong></strong>***baz</p>\n"
+      },
+      {
+        "example": 434,
+        "line": 7269,
+        "markdown": "__foo __bar__ baz__\n",
+        "expected": "<p><strong>foo bar baz</strong></p>\n",
+        "actual": "<p><strong>foo <strong>bar</strong> baz</strong></p>\n"
+      },
+      {
+        "example": 435,
+        "line": 7276,
+        "markdown": "____foo__ bar__\n",
+        "expected": "<p><strong>foo bar</strong></p>\n",
+        "actual": "<p><strong><strong>foo</strong> bar</strong></p>\n"
+      },
+      {
+        "example": 436,
+        "line": 7283,
+        "markdown": "**foo **bar****\n",
+        "expected": "<p><strong>foo bar</strong></p>\n",
+        "actual": "<p><strong>foo <strong>bar</strong></strong></p>\n"
+      },
+      {
+        "example": 473,
+        "line": 7568,
+        "markdown": "****foo****\n",
+        "expected": "<p><strong>foo</strong></p>\n",
+        "actual": "<p><strong><strong>foo</strong></strong></p>\n"
+      },
+      {
+        "example": 474,
+        "line": 7575,
+        "markdown": "____foo____\n",
+        "expected": "<p><strong>foo</strong></p>\n",
+        "actual": "<p><strong><strong>foo</strong></strong></p>\n"
+      },
+      {
+        "example": 475,
+        "line": 7586,
+        "markdown": "******foo******\n",
+        "expected": "<p><strong>foo</strong></p>\n",
+        "actual": "<p><strong><strong><strong>foo</strong></strong></strong></p>\n"
+      },
+      {
+        "example": 477,
+        "line": 7602,
+        "markdown": "_____foo_____\n",
+        "expected": "<p><em><strong>foo</strong></em></p>\n",
+        "actual": "<p><em><strong><strong>foo</strong></strong></em></p>\n"
+      },
+      {
+        "example": 610,
+        "line": 9094,
+        "markdown": "<http://foo.bar/baz bim>\n",
+        "expected": "<p>&lt;http://foo.bar/baz bim&gt;</p>\n",
+        "actual": "<p>&lt;<a href=\"http://foo.bar/baz\">http://foo.bar/baz</a> bim&gt;</p>\n"
+      },
+      {
+        "example": 616,
+        "line": 9157,
+        "markdown": "< http://foo.bar >\n",
+        "expected": "<p>&lt; http://foo.bar &gt;</p>\n",
+        "actual": "<p>&lt; <a href=\"http://foo.bar\">http://foo.bar</a> &gt;</p>\n"
+      },
+      {
+        "example": 619,
+        "line": 9178,
+        "markdown": "http://example.com\n",
+        "expected": "<p>http://example.com</p>\n",
+        "actual": "<p><a href=\"http://example.com\">http://example.com</a></p>\n"
+      },
+      {
+        "example": 620,
+        "line": 9185,
+        "markdown": "foo@bar.example.com\n",
+        "expected": "<p>foo@bar.example.com</p>\n",
+        "actual": "<p><a href=\"mailto:foo@bar.example.com\">foo@bar.example.com</a></p>\n"
+      },
+      {
+        "example": 652,
+        "line": 9648,
+        "markdown": "<strong> <title> <style> <em>\n\n<blockquote>\n  <xmp> is disallowed.  <XMP> is also disallowed.\n</blockquote>\n",
+        "expected": "<p><strong> &lt;title> &lt;style> <em></p>\n<blockquote>\n  &lt;xmp> is disallowed.  &lt;XMP> is also disallowed.\n</blockquote>\n",
+        "actual": "<p><strong> <title> <style> <em></p>\n<blockquote>\n  <xmp> is disallowed.  <XMP> is also disallowed.\n</blockquote>\n"
+      }
+    ]
+  }
+]

@@ -1,6 +1,11 @@
 [workspace]
 resolver = "2"
-members = ["crates/mtx-assets", "crates/mtx-ipc", "crates/mtx-platform"]
+members = [
+    "crates/mtx-assets",
+    "crates/mtx-ipc",
+    "crates/mtx-markdown",
+    "crates/mtx-platform",
+]
 
 [workspace.package]
 version = "0.1.3"

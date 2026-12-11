@@ -4,6 +4,7 @@ node_modules/
 *.log
 .DS_Store
 .perch/
+.workbuddy-ai/
 docs/bench/
 /dist-release/
 /packaging/aur/src/
