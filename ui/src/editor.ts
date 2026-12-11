@@ -98,6 +98,7 @@ function baseExtensions(
   onChange?: () => void
 ): Extension[] {
   const extensions = [
+    EditorState.allowMultipleSelections.of(true),
     history(),
     drawSelection(),
     EditorView.lineWrapping,

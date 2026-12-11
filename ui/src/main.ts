@@ -4,6 +4,7 @@ import { redo, selectAll, undo } from '@codemirror/commands'
 import type { Compartment, EditorState } from '@codemirror/state'
 
 import { createEditor, createTabState, type EditorHandle } from './editor'
+import { applyFormat, formatSelection, insertLinkSelection, type InlineKind } from './format'
 import { setDocumentPath } from './images'
 import { LatencyMeter } from './latency'
 
@@ -672,38 +673,14 @@ function boot(): void {
     if (active) markDirty(active)
   }
 
-  const toggleInline = (marker: string): void => {
-    const view = editor.view
-    const { from, to } = view.state.selection.main
-    const text = view.state.doc.sliceString(from, to)
-    if (text.startsWith(marker) && text.endsWith(marker) && text.length >= marker.length * 2) {
-      const inner = text.slice(marker.length, text.length - marker.length)
-      view.dispatch({
-        changes: { from, to, insert: inner },
-        selection: { anchor: from, head: from + inner.length }
-      })
-    } else {
-      const insert = marker + text + marker
-      view.dispatch({
-        changes: { from, to, insert },
-        selection: text
-          ? { anchor: from + marker.length, head: from + marker.length + text.length }
-          : { anchor: from + marker.length }
-      })
-    }
+  const applyInline = (kind: InlineKind): void => {
+    applyFormat(editor.view, formatSelection(editor.view.state, kind))
     editor.view.focus()
     if (active) markDirty(active)
   }
 
-  const insertLink = (): void => {
-    const view = editor.view
-    const { from, to } = view.state.selection.main
-    const text = view.state.doc.sliceString(from, to) || 'текст'
-    const insert = `[${text}]()`
-    view.dispatch({
-      changes: { from, to, insert },
-      selection: { anchor: from + insert.length - 1 }
-    })
+  const applyLink = (image: boolean): void => {
+    applyFormat(editor.view, insertLinkSelection(editor.view.state, image))
     editor.view.focus()
     if (active) markDirty(active)
   }
@@ -775,11 +752,17 @@ function boot(): void {
       case 'edit.cut': void copySelection(true); break
       case 'edit.copy': void copySelection(false); break
       case 'edit.paste': void pasteFromClipboard(); break
-      case 'format.bold': toggleInline('**'); break
-      case 'format.italic': toggleInline('*'); break
-      case 'format.strike': toggleInline('~~'); break
-      case 'format.code': toggleInline('`'); break
-      case 'format.link': insertLink(); break
+      case 'format.bold': applyInline('bold'); break
+      case 'format.italic': applyInline('italic'); break
+      case 'format.underline': applyInline('underline'); break
+      case 'format.strike': applyInline('strike'); break
+      case 'format.highlight': applyInline('highlight'); break
+      case 'format.code': applyInline('code'); break
+      case 'format.math': applyInline('math'); break
+      case 'format.superscript': applyInline('superscript'); break
+      case 'format.subscript': applyInline('subscript'); break
+      case 'format.link': applyLink(false); break
+      case 'format.image': applyLink(true); break
       case 'paragraph.paragraph': formatBlock('paragraph'); break
       case 'paragraph.quote': formatBlock('quote'); break
       case 'paragraph.ul': formatBlock('ul'); break

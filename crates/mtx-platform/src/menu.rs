@@ -176,9 +176,20 @@ pub fn build() -> (Menu, Checks) {
         "Курсив",
         Some((Modifiers::CONTROL, Code::KeyI)),
     );
+    item(
+        &format,
+        "format.underline",
+        "Подчёркнутый",
+        Some((Modifiers::CONTROL, Code::KeyU)),
+    );
     item(&format, "format.strike", "Зачёркнутый", None);
+    item(&format, "format.highlight", "Выделение", None);
     item(&format, "format.code", "Код", None);
+    item(&format, "format.math", "Формула", None);
+    item(&format, "format.superscript", "Верхний индекс", None);
+    item(&format, "format.subscript", "Нижний индекс", None);
     item(&format, "format.link", "Ссылка", None);
+    item(&format, "format.image", "Картинка", None);
 
     let window = Submenu::new("Окно", true);
     item(&window, "window.minimize", "Свернуть", None);
