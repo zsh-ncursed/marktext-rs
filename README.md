@@ -22,6 +22,7 @@ Electron и Node.js в стеке нет: оболочка (tao + wry) — то�
 - [Спайк этапа 0](docs/SPIKE.md) — прототип стека tao + wry + CodeMirror 6, замеры старта.
 - [Конформанс](docs/CONFORMANCE.md) — прогон CommonMark/GFM через `mtx-markdown`, отчёт в `docs/conformance-report.json`.
 - [ADR-006](docs/ADR/ADR-006-roundtrip.md) — критерий round-trip и разрешённые нормализации.
+- [ADR-007](docs/ADR/ADR-007-markdown-extensions.md) — расширения Mark Text в `mtx-markdown`.
 
 ## Установка
 
@@ -93,7 +94,9 @@ cargo test --workspace
 поиска и замены, экспорта и печати, боковой панели проекта, настроек с
 миграцией, i18n, проверки орфографии, наблюдения за файлом и нескольких окон.
 Добавлено ядро `mtx-markdown` на `comrak` (CommonMark 100 %, GFM 97,62 %
-по §9.3), пока не подключённое к интерфейсу и экспорту.
+по §9.3) с расширениями Mark Text из §4.1.3: математика, front matter,
+GitHub Alerts, подсветка, индексы, GitLab-диффы, emoji, якоря заголовков
+и метаданные диаграмм. Ядро пока не подключено к интерфейсу и экспорту.
 
 ## Релизы
 

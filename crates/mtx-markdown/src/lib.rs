@@ -5,8 +5,14 @@
 //! истинным для экспорта, outline и конформанса CommonMark/GFM.
 
 pub mod conformance;
+pub mod extensions;
 
-use comrak::{format_commonmark, parse_document, Arena, Options};
+pub use extensions::{
+    parse_document, to_commonmark_document, to_html_document, to_xml_document, CodeBlock, Document,
+    Extensions, FrontMatter, Heading, ParseOptions, DIAGRAM_LANGUAGES,
+};
+
+use comrak::{format_commonmark, parse_document as comrak_parse, Arena, Options};
 
 /// Набор расширений: базовый CommonMark 0.31 или GFM.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -52,7 +58,7 @@ pub fn to_html_with_options(markdown: &str, profile: Profile, allow_raw_html: bo
 pub fn to_commonmark(markdown: &str, profile: Profile) -> String {
     let arena = Arena::new();
     let options = options(profile, false);
-    let root = parse_document(&arena, markdown, &options);
+    let root = comrak_parse(&arena, markdown, &options);
     let mut text = String::new();
     format_commonmark(root, &options, &mut text).expect("String всегда доступна для записи");
     text
@@ -63,7 +69,7 @@ pub fn to_commonmark(markdown: &str, profile: Profile) -> String {
 pub fn to_xml(markdown: &str, profile: Profile) -> String {
     let arena = Arena::new();
     let options = options(profile, false);
-    let root = parse_document(&arena, markdown, &options);
+    let root = comrak_parse(&arena, markdown, &options);
     let mut xml = String::new();
     comrak::format_xml(root, &options, &mut xml).expect("String всегда доступна для записи");
     xml
