@@ -2,10 +2,11 @@
 import { markdown } from '@codemirror/lang-markdown'
 import { syntaxTree } from '@codemirror/language'
 import { EditorState } from '@codemirror/state'
+import { GFM } from '@lezer/markdown'
 import { afterEach, describe, expect, it } from 'vitest'
 
 import { setDocumentPath } from './images'
-import { buildDecorations, linkHideRanges } from './wysiwyg'
+import { buildDecorations, linkHideRanges, taskToggleSpec } from './wysiwyg'
 
 afterEach(() => setDocumentPath(null))
 
@@ -20,7 +21,7 @@ function makeState(doc: string, cursorLine = 0): EditorState {
   return EditorState.create({
     doc: withCursor,
     selection: { anchor },
-    extensions: [markdown()]
+    extensions: [markdown({ extensions: GFM })]
   })
 }
 
@@ -197,5 +198,34 @@ describe('локальные картинки', () => {
       iter.next()
     }
     expect(count).toBe(0)
+  })
+})
+
+describe('чекбоксы task-list', () => {
+  it('показывает чекбокс вместо [ ] и запоминает его диапазон', () => {
+    const doc = '- [ ] задача'
+    const input = widgets(doc)[0] as HTMLInputElement
+    expect(input.tagName).toBe('INPUT')
+    expect(input.checked).toBe(false)
+    const from = Number(input.dataset.taskFrom)
+    const to = Number(input.dataset.taskTo)
+    expect(doc.slice(from, to)).toBe('[ ]')
+  })
+
+  it('показывает отмеченный чекбокс', () => {
+    const input = widgets('- [x] задача')[0] as HTMLInputElement
+    expect(input.checked).toBe(true)
+  })
+
+  it('переключает исходный Markdown', () => {
+    const doc = '- [ ] задача'
+    const state = makeState(doc, 1)
+    expect(taskToggleSpec(state, 2, 5)?.changes[0].insert).toBe('[x]')
+    const checked = makeState('- [x] задача', 1)
+    expect(taskToggleSpec(checked, 2, 5)?.changes[0].insert).toBe('[ ]')
+  })
+
+  it('не трогает другой текст', () => {
+    expect(taskToggleSpec(makeState('- item', 1), 2, 4)).toBeNull()
   })
 })

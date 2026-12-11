@@ -14,7 +14,14 @@
  */
 import { syntaxTree } from '@codemirror/language'
 import { type EditorState, type Range } from '@codemirror/state'
-import { type DecorationSet, Decoration, EditorView, ViewPlugin, type ViewUpdate } from '@codemirror/view'
+import {
+  type DecorationSet,
+  Decoration,
+  EditorView,
+  ViewPlugin,
+  WidgetType,
+  type ViewUpdate
+} from '@codemirror/view'
 import type { SyntaxNode } from '@lezer/common'
 
 import { ImageWidget, resolveImageUrl } from './images'
@@ -37,6 +44,35 @@ const MARK_CLASSES: Record<string, string> = {
 }
 
 const HEADING_RE = /^(?:ATX|Setext)Heading([1-6])$/
+
+class TaskCheckboxWidget extends WidgetType {
+  constructor(
+    readonly checked: boolean,
+    readonly from: number,
+    readonly to: number
+  ) {
+    super()
+  }
+
+  override eq(other: TaskCheckboxWidget): boolean {
+    return other.checked === this.checked && other.from === this.from && other.to === this.to
+  }
+
+  toDOM(): HTMLElement {
+    const checkbox = document.createElement('input')
+    checkbox.type = 'checkbox'
+    checkbox.className = 'cm-task-checkbox'
+    checkbox.checked = this.checked
+    checkbox.title = 'Переключить задачу'
+    checkbox.dataset.taskFrom = String(this.from)
+    checkbox.dataset.taskTo = String(this.to)
+    return checkbox
+  }
+
+  override ignoreEvent(): boolean {
+    return true
+  }
+}
 
 /**
  * Режим построения декораций. `full` — рабочий. Остальные нужны только замерам:
@@ -135,6 +171,18 @@ export function buildDecorations(
       const line = state.doc.lineAt(node.from)
       const active = line.number === cursorLine
 
+      // Чекбокс task-list остаётся кликабельным и на строке с курсором:
+      // это отдельный интерактивный элемент, а не маркер разметки.
+      if (node.name === 'TaskMarker' && mode === 'full' && node.from >= from && node.to <= to) {
+        const raw = state.doc.sliceString(node.from, node.to)
+        ranges.push(
+          Decoration.replace({
+            widget: new TaskCheckboxWidget(raw !== '[ ]', node.from, node.to)
+          }).range(node.from, node.to)
+        )
+        return false
+      }
+
       // Локальную картинку показываем как <img>. На строке с курсором и в
       // режиме исходника остаётся обычная разметка — её можно править.
       if (node.name === 'Image' && !active && mode === 'full' && node.from >= from && node.to <= to) {
@@ -230,6 +278,43 @@ export function createLiveMarkdown(mode: DecorationMode = 'full') {
     },
     { decorations: plugin => plugin.decorations }
   )
+}
+
+/** Подготовка переключения `[ ]` ↔ `[x]` по ranges чекбокса. */
+export function taskToggleSpec(
+  state: EditorState,
+  from: number,
+  to: number
+): { changes: { from: number; to: number; insert: string }[] } | null {
+  const raw = state.doc.sliceString(from, to)
+  if (raw !== '[ ]' && raw !== '[x]' && raw !== '[X]') return null
+  return { changes: [{ from, to, insert: raw === '[ ]' ? '[x]' : '[ ]' }] }
+}
+
+/** Переключает задачу под курсором мыши, сохраняя исходный Markdown. */
+export function toggleTask(view: EditorView, from: number, to: number): boolean {
+  const spec = taskToggleSpec(view.state, from, to)
+  if (!spec) return false
+  view.dispatch({ ...spec, userEvent: 'input.task', scrollIntoView: true })
+  return true
+}
+
+/** Клик по виджету чекбокса не должен двигать текстовый курсор. */
+export function taskClickHandler() {
+  return EditorView.domEventHandlers({
+    mousedown(event, view) {
+      const target = event.target
+      if (!(target instanceof HTMLElement)) return false
+      const checkbox = target.closest<HTMLInputElement>('input[data-task-from]')
+      if (!checkbox) return false
+      const from = Number(checkbox.dataset.taskFrom)
+      const to = Number(checkbox.dataset.taskTo)
+      if (!Number.isFinite(from) || !Number.isFinite(to)) return false
+      event.preventDefault()
+      view.focus()
+      return toggleTask(view, from, to)
+    }
+  })
 }
 
 /** Рабочий режим: то, что подключается в приложении. */

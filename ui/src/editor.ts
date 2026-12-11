@@ -1,13 +1,14 @@
 import { history, historyKeymap } from '@codemirror/commands'
 import { defaultKeymap } from '@codemirror/commands'
 import { markdown } from '@codemirror/lang-markdown'
+import { GFM } from '@lezer/markdown'
 import { Compartment, EditorState, type Extension } from '@codemirror/state'
 import { EditorView, drawSelection, keymap } from '@codemirror/view'
 
 import { readPastePayload, resolvePaste } from './paste'
 import { smartTyping } from './smart'
 import { formatToolbar } from './toolbar'
-import { createLiveMarkdown, type DecorationMode } from './wysiwyg'
+import { createLiveMarkdown, taskClickHandler, type DecorationMode } from './wysiwyg'
 
 export interface EditorOptions {
   parent: HTMLElement
@@ -105,6 +106,7 @@ function baseExtensions(
     drawSelection(),
     EditorView.lineWrapping,
     ...smartTyping(),
+    taskClickHandler(),
     formatToolbar(),
     keymap.of([...defaultKeymap, ...historyKeymap])
   ]
@@ -133,7 +135,7 @@ export function createTabState(doc: string, options: TabStateOptions = {}): TabD
   const decorations = new Compartment()
   const mode = options.decorationMode ?? 'full'
   const extensions = [
-    markdown(),
+    markdown({ extensions: GFM }),
     decorations.of(decorationExtensions(options.decorations ?? true, mode)),
     ...baseExtensions(options.pasteAsMarkdown ?? true, options.onChange)
   ]
@@ -179,7 +181,7 @@ export function createEditor({
   }
 
   const enableLanguage = (): void => {
-    view.dispatch({ effects: language.reconfigure([markdown()]) })
+    view.dispatch({ effects: language.reconfigure([markdown({ extensions: GFM })]) })
     setDecorations(decorations)
     done()
   }

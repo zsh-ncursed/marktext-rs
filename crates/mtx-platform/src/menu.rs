@@ -146,6 +146,7 @@ pub fn build() -> (Menu, Checks) {
         "Выделить всё",
         Some((Modifiers::CONTROL, Code::KeyA)),
     );
+    item(&edit, "edit.quickInsert", "Быстрая вставка блока", None);
 
     let paragraph = Submenu::new("Абзац", true);
     for level in 1..=6 {

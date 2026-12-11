@@ -30,6 +30,11 @@
 #editor .cm-h4 { font-size: 1.1em; }
 #editor .cm-h5, #editor .cm-h6 { font-size: 1em; text-transform: uppercase; letter-spacing: 0.03em; }
 
+#editor .cm-task-checkbox {
+  width: 14px; height: 14px; margin: 0 5px 0 1px; vertical-align: -2px;
+  accent-color: #2f6feb; cursor: pointer;
+}
+
 #editor .cm-mark-active { color: #9aa0a6; }
 #editor .cm-mark-code { background: rgba(120, 120, 120, 0.12); border-radius: 3px; }
 

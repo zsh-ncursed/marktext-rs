@@ -3,6 +3,7 @@ import './styles.css'
 import { redo, selectAll, undo } from '@codemirror/commands'
 import type { Compartment, EditorState } from '@codemirror/state'
 
+import { blockInsertSpec, QUICK_INSERT_TEMPLATES } from './blocks'
 import { createEditor, createTabState, type EditorHandle } from './editor'
 import { applyFormat, formatSelection, insertLinkSelection, type InlineKind } from './format'
 import { setDocumentPath } from './images'
@@ -142,6 +143,7 @@ function boot(): void {
   const status = document.getElementById('status')
   const tabsEl = document.getElementById('tabs')
   const tabMenu = document.getElementById('tab-menu')
+  const insertMenu = document.getElementById('insert-menu')
   const renameLayer = document.getElementById('rename') as HTMLDivElement | null
   const renameForm = document.getElementById('rename-form') as HTMLFormElement | null
   const renameInput = document.getElementById('rename-input') as HTMLInputElement | null
@@ -366,6 +368,7 @@ function boot(): void {
 
   const switchTo = (tab: Tab): void => {
     hideTabMenu()
+    hideInsertMenu()
     if (tab === active) return
     if (active) {
       active.state = editor.view.state
@@ -685,6 +688,61 @@ function boot(): void {
     if (active) markDirty(active)
   }
 
+  const insertBlock = (template: string, caret: number): void => {
+    const view = editor.view
+    view.dispatch({
+      ...blockInsertSpec(view.state, template, caret),
+      userEvent: 'input.insert',
+      scrollIntoView: true
+    })
+    view.focus()
+    if (active) markDirty(active)
+  }
+
+  const hideInsertMenu = (): void => {
+    if (insertMenu) insertMenu.hidden = true
+  }
+
+  const openInsertMenu = (): void => {
+    if (!insertMenu) return
+    insertMenu.replaceChildren()
+    for (const template of QUICK_INSERT_TEMPLATES) {
+      const button = document.createElement('button')
+      button.type = 'button'
+      button.setAttribute('role', 'menuitem')
+      button.textContent = template.label
+      button.addEventListener('click', () => {
+        hideInsertMenu()
+        insertBlock(template.template, template.caret)
+      })
+      insertMenu.append(button)
+    }
+    insertMenu.hidden = false
+
+    const coords = editor.view.coordsAtPos(editor.view.state.selection.main.head)
+    const box = insertMenu.getBoundingClientRect()
+    const x = coords?.left ?? 90
+    const y = coords?.bottom ?? 70
+    insertMenu.style.left = `${Math.max(4, Math.min(x, window.innerWidth - box.width - 6))}px`
+    insertMenu.style.top = `${Math.max(4, Math.min(y, window.innerHeight - box.height - 6))}px`
+    insertMenu.querySelector<HTMLButtonElement>('button')?.focus()
+  }
+
+  insertMenu?.addEventListener('keydown', event => {
+    const items = [...insertMenu.querySelectorAll<HTMLButtonElement>('button')]
+    if (items.length === 0) return
+    const index = items.indexOf(document.activeElement as HTMLButtonElement)
+    if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+      event.preventDefault()
+      const step = event.key === 'ArrowDown' ? 1 : -1
+      items[(index + step + items.length) % items.length].focus()
+    } else if (event.key === 'Escape') {
+      event.preventDefault()
+      hideInsertMenu()
+      editor.view.focus()
+    }
+  })
+
   const copySelection = async (cut: boolean): Promise<void> => {
     const view = editor.view
     const { from, to } = view.state.selection.main
@@ -749,6 +807,7 @@ function boot(): void {
       case 'edit.undo': undo(editor.view); editor.view.focus(); break
       case 'edit.redo': redo(editor.view); editor.view.focus(); break
       case 'edit.selectAll': selectAll(editor.view); editor.view.focus(); break
+      case 'edit.quickInsert': openInsertMenu(); break
       case 'edit.cut': void copySelection(true); break
       case 'edit.copy': void copySelection(false); break
       case 'edit.paste': void pasteFromClipboard(); break
@@ -813,6 +872,11 @@ function boot(): void {
         openTabMenu(active, rect ? rect.left + 24 : 90, rect ? rect.bottom : 70)
         return
       }
+      if (event.shiftKey && key === 'Enter') {
+        event.preventDefault()
+        openInsertMenu()
+        return
+      }
       const lower = key.toLowerCase()
       if (lower === 't' && !event.shiftKey) {
         event.preventDefault()
@@ -848,6 +912,7 @@ function boot(): void {
   document.addEventListener('mousedown', event => {
     const target = event.target as Node | null
     if (tabMenu && !tabMenu.hidden && target && !tabMenu.contains(target)) hideTabMenu()
+    if (insertMenu && !insertMenu.hidden && target && !insertMenu.contains(target)) hideInsertMenu()
   })
 
   const dropTarget = (x: number, y: number): Tab | null => {
@@ -896,9 +961,15 @@ function boot(): void {
       event.preventDefault()
       hideTabMenu()
     }
+    if (event.key === 'Escape' && insertMenu && !insertMenu.hidden) {
+      event.preventDefault()
+      hideInsertMenu()
+    }
   }, { capture: true })
   window.addEventListener('blur', hideTabMenu)
   window.addEventListener('resize', hideTabMenu)
+  window.addEventListener('blur', hideInsertMenu)
+  window.addEventListener('resize', hideInsertMenu)
 
   renameForm?.addEventListener('submit', event => {
     event.preventDefault()
