@@ -181,6 +181,50 @@ export async function runImeCheck(host: HTMLElement, report: Report): Promise<vo
       })
       editor.view.destroy()
     }
+
+    // 6. Enter во время композиции не должен продолжать список или рвать её.
+    {
+      const doc = '- пункт'
+      const editor = createEditor({ parent: host, doc, deferLanguage: false })
+      await editor.languageReady
+      focusEnd(editor.view)
+      const content = editor.view.contentDOM
+      content.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true, data: '' }))
+      const lines = content.querySelectorAll('.cm-line')
+      const textNode = lines.length > 0 ? lines[lines.length - 1].lastChild : null
+      if (textNode && textNode.nodeType === Node.TEXT_NODE) {
+        textNode.nodeValue = (textNode.nodeValue ?? '') + 'nihao'
+      }
+      content.dispatchEvent(
+        new CompositionEvent('compositionupdate', { bubbles: true, data: 'nihao' })
+      )
+      await wait(16)
+
+      content.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })
+      )
+      await wait(16)
+      const duringComposition = editor.view.state.doc.toString()
+
+      editor.view.dispatch({
+        changes: { from: editor.view.state.doc.length, insert: '你好' },
+        selection: { anchor: editor.view.state.doc.length + 2 },
+        userEvent: 'input.type'
+      })
+      content.dispatchEvent(
+        new CompositionEvent('compositionend', { bubbles: true, data: '你好' })
+      )
+      await wait(30)
+      const final = editor.view.state.doc.toString()
+      results.push({
+        name: 'Enter во время композиции не продолжает список',
+        expected: '- пункт你好 (без новой строки списка)',
+        actual: final,
+        duringComposition,
+        passed: duringComposition === '- пункт' && final === '- пункт你好'
+      })
+      editor.view.destroy()
+    }
   } catch (error) {
     const detail =
       error instanceof Error ? `${error.name}: ${error.message}\n${error.stack ?? ''}` : String(error)

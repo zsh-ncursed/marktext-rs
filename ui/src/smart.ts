@@ -142,19 +142,22 @@ function runSpec(view: EditorView, spec: FormatSpec | null, userEvent: string): 
 const keys: KeyBinding[] = [
   {
     key: 'Enter',
-    run: view => runSpec(view, smartEnter(view.state), 'input')
+    // Во время IME-композиции Enter подтверждает кандидата и не должен
+    // срабатывать как Smart Enter/перенос строки (FR-EDIT-13).
+    run: view => (view.composing ? true : runSpec(view, smartEnter(view.state), 'input'))
   },
   {
     key: 'Backspace',
-    run: view => runSpec(view, smartBackspace(view.state), 'delete.backward')
+    run: view =>
+      view.composing ? true : runSpec(view, smartBackspace(view.state), 'delete.backward')
   },
   {
     key: 'Alt-ArrowUp',
-    run: view => runSpec(view, moveLinesSpec(view.state, -1), 'move.line')
+    run: view => (view.composing ? true : runSpec(view, moveLinesSpec(view.state, -1), 'move.line'))
   },
   {
     key: 'Alt-ArrowDown',
-    run: view => runSpec(view, moveLinesSpec(view.state, 1), 'move.line')
+    run: view => (view.composing ? true : runSpec(view, moveLinesSpec(view.state, 1), 'move.line'))
   }
 ]
 
