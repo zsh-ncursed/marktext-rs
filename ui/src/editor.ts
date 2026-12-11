@@ -1,6 +1,7 @@
 import { history, historyKeymap } from '@codemirror/commands'
 import { defaultKeymap } from '@codemirror/commands'
 import { markdown } from '@codemirror/lang-markdown'
+import { foldGutter, foldKeymap } from '@codemirror/language'
 import { GFM } from '@lezer/markdown'
 import { Compartment, EditorState, type Extension } from '@codemirror/state'
 import { EditorView, drawSelection, keymap } from '@codemirror/view'
@@ -36,6 +37,8 @@ export interface EditorOptions {
   pasteAsMarkdown?: boolean
   /** Документ изменился: интерфейс отмечает вкладку несохранённой. */
   onChange?: () => void
+  /** Любое изменение, выделение или прокрутка: интерфейс обновляет outline. */
+  onUpdate?: (view: EditorView) => void
 }
 
 export interface EditorHandle {
@@ -98,13 +101,16 @@ function pasteHandler(event: ClipboardEvent, view: EditorView): boolean {
 
 function baseExtensions(
   pasteAsMarkdown: boolean,
-  onChange?: () => void
+  onChange?: () => void,
+  onUpdate?: (view: EditorView) => void
 ): Extension[] {
   const extensions = [
     EditorState.allowMultipleSelections.of(true),
     history({ minDepth: 1000, newGroupDelay: 500 }),
     drawSelection(),
     EditorView.lineWrapping,
+    foldGutter(),
+    keymap.of(foldKeymap),
     ...smartTyping(),
     taskClickHandler(),
     formatToolbar(),
@@ -117,6 +123,13 @@ function baseExtensions(
     extensions.push(
       EditorView.updateListener.of(update => {
         if (update.docChanged) onChange()
+      })
+    )
+  }
+  if (onUpdate) {
+    extensions.push(
+      EditorView.updateListener.of(update => {
+        if (update.docChanged || update.selectionSet || update.viewportChanged) onUpdate(update.view)
       })
     )
   }
@@ -152,14 +165,15 @@ export function createEditor({
   decorations = true,
   decorationMode = 'full',
   pasteAsMarkdown = true,
-  onChange
+  onChange,
+  onUpdate
 }: EditorOptions): EditorHandle {
   const language = new Compartment()
   const mode = new Compartment()
   const extensions = [
     language.of([]),
     mode.of([]),
-    ...baseExtensions(pasteAsMarkdown, onChange)
+    ...baseExtensions(pasteAsMarkdown, onChange, onUpdate)
   ]
 
   const view = new EditorView({

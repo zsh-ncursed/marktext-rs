@@ -192,6 +192,19 @@ pub fn build() -> (Menu, Checks) {
     item(&format, "format.link", "Ссылка", None);
     item(&format, "format.image", "Картинка", None);
 
+    let table = Submenu::new("Таблица", true);
+    item(&table, "table.insert", "Вставить таблицу", None);
+    separator(&table);
+    item(&table, "table.row.above", "Строка выше", None);
+    item(&table, "table.row.below", "Строка ниже", None);
+    item(&table, "table.row.delete", "Удалить строку", None);
+    separator(&table);
+    item(&table, "table.column.left", "Столбец слева", None);
+    item(&table, "table.column.right", "Столбец справа", None);
+    item(&table, "table.column.delete", "Удалить столбец", None);
+    separator(&table);
+    item(&table, "table.align", "Выравнивание столбца", None);
+
     let window = Submenu::new("Окно", true);
     item(&window, "window.minimize", "Свернуть", None);
     item(&window, "window.close", "Закрыть окно", None);
@@ -210,12 +223,13 @@ pub fn build() -> (Menu, Checks) {
         Some((Modifiers::CONTROL, Code::KeyE)),
     );
     view.append(&checks.tabs).expect("строка вкладок");
+    item(&view, "view.outline", "Outline", None);
 
     let help = Submenu::new("Справка", true);
     item(&help, "help.about", "О программе", None);
 
-    let items: [&dyn IsMenuItem; 8] = [
-        &file, &edit, &paragraph, &format, &window, &theme, &view, &help,
+    let items: [&dyn IsMenuItem; 9] = [
+        &file, &edit, &paragraph, &format, &table, &window, &theme, &view, &help,
     ];
     menu.append_items(&items).expect("подменю");
 

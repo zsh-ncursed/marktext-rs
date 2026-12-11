@@ -8,6 +8,21 @@ import { createEditor, createTabState, type EditorHandle } from './editor'
 import { applyFormat, formatSelection, insertLinkSelection, type InlineKind } from './format'
 import { setDocumentPath } from './images'
 import { LatencyMeter } from './latency'
+import { extractOutline } from './outline'
+import {
+  columnAt,
+  deleteColumn,
+  deleteRow,
+  insertColumnLeft,
+  insertColumnRight,
+  insertRowAbove,
+  insertRowBelow,
+  insertTableTemplate,
+  nextAlign,
+  setAlignment,
+  tableAt,
+  type TableSpec
+} from './table'
 
 interface Reply {
   id: number
@@ -142,7 +157,41 @@ function boot(): void {
 
   const status = document.getElementById('status')
   const tabsEl = document.getElementById('tabs')
+  const outlineEl = document.getElementById('outline')
   const tabMenu = document.getElementById('tab-menu')
+
+  const renderOutline = (): void => {
+    if (!outlineEl || !editor) return
+    const items = extractOutline(editor.view.state)
+    outlineEl.replaceChildren()
+    const title = document.createElement('h2')
+    title.textContent = 'Оглавление'
+    outlineEl.append(title)
+    for (const item of items) {
+      const button = document.createElement('button')
+      button.type = 'button'
+      button.className = `ol-h${item.level}`
+      button.textContent = item.text || `Заголовок ${item.level}`
+      button.title = `К ${item.text || `заголовку ${item.level}`}`
+      button.addEventListener('click', () => {
+        editor.view.dispatch({ selection: { anchor: item.from }, scrollIntoView: true })
+        editor.view.focus()
+      })
+      outlineEl.append(button)
+    }
+  }
+
+  const setOutlineVisible = (visible: boolean): void => {
+    if (!outlineEl) return
+    outlineEl.hidden = !visible
+    if (visible) renderOutline()
+  }
+
+  const toggleOutline = (): void => {
+    if (!outlineEl) return
+    setOutlineVisible(outlineEl.hidden)
+    savePrefs({ outline: !outlineEl.hidden })
+  }
   const insertMenu = document.getElementById('insert-menu')
   const renameLayer = document.getElementById('rename') as HTMLDivElement | null
   const renameForm = document.getElementById('rename-form') as HTMLFormElement | null
@@ -155,7 +204,8 @@ function boot(): void {
     parent: host,
     doc: SAMPLE,
     deferLanguage: true,
-    onChange: () => { if (active) markDirty(active) }
+    onChange: () => { if (active) markDirty(active) },
+    onUpdate: () => renderOutline()
   })
   const meter = new LatencyMeter()
 
@@ -196,7 +246,7 @@ function boot(): void {
     else document.documentElement.dataset.theme = theme
   }
 
-  const savePrefs = (patch: { theme?: string; tabs?: boolean }): void => {
+  const savePrefs = (patch: { theme?: string; tabs?: boolean; outline?: boolean }): void => {
     void send('ui.prefs.set', patch)
   }
 
@@ -380,6 +430,7 @@ function boot(): void {
     editor.setDecorations(!tab.sourceMode, tab.decorations)
     editor.view.scrollDOM.scrollTop = tab.scrollTop
     renderTabs()
+    renderOutline()
     updateTitle()
     showStatus(tab.sourceMode ? 'исходник' : 'готов')
     editor.view.focus()
@@ -682,6 +733,45 @@ function boot(): void {
     if (active) markDirty(active)
   }
 
+  /**
+   * Применяет операцию таблицы (FR-EDIT-11). Операции возвращают `null`, когда
+   * применить их нельзя (курсор не в таблице, последний столбец, последняя
+   * строка данных) — тогда просто ничего не делаем и говорим об этом в статусе.
+   */
+  const applyTable = (
+    build: (state: EditorState, line: number, column: number) => TableSpec | null
+  ): void => {
+    const state = editor.view.state
+    const line = state.doc.lineAt(state.selection.main.head).number
+    const column = columnAt(state, line)
+    const spec = build(state, line, column)
+    if (!spec) {
+      showStatus('не таблица или операция неприменима')
+      return
+    }
+    applyFormat(editor.view, spec)
+    editor.view.focus()
+    if (active) markDirty(active)
+  }
+
+  const applyTableAlignment = (): void => {
+    const state = editor.view.state
+    const line = state.doc.lineAt(state.selection.main.head).number
+    const column = columnAt(state, line)
+    const table = tableAt(state, line)
+    if (!table) {
+      showStatus('не таблица')
+      return
+    }
+    const align = nextAlign(table.aligns[column] ?? 'default')
+    const spec = setAlignment(state, line, column, align)
+    if (!spec) return
+    applyFormat(editor.view, spec)
+    editor.view.focus()
+    if (active) markDirty(active)
+    showStatus(`выравнивание: ${align}`)
+  }
+
   const applyLink = (image: boolean): void => {
     applyFormat(editor.view, insertLinkSelection(editor.view.state, image))
     editor.view.focus()
@@ -833,7 +923,22 @@ function boot(): void {
       case 'paragraph.h4': formatBlock('h4'); break
       case 'paragraph.h5': formatBlock('h5'); break
       case 'paragraph.h6': formatBlock('h6'); break
+      case 'table.insert': {
+        const spec = insertTableTemplate(editor.view.state)
+        applyFormat(editor.view, spec)
+        editor.view.focus()
+        if (active) markDirty(active)
+        break
+      }
+      case 'table.row.above': applyTable((state, line) => insertRowAbove(state, line)); break
+      case 'table.row.below': applyTable((state, line) => insertRowBelow(state, line)); break
+      case 'table.row.delete': applyTable((state, line) => deleteRow(state, line)); break
+      case 'table.column.left': applyTable((state, line, column) => insertColumnLeft(state, line, column)); break
+      case 'table.column.right': applyTable((state, line, column) => insertColumnRight(state, line, column)); break
+      case 'table.column.delete': applyTable((state, line, column) => deleteColumn(state, line, column)); break
+      case 'table.align': applyTableAlignment(); break
       case 'view.source': toggleSource(); break
+      case 'view.outline': toggleOutline(); break
       case 'view.tabs':
         document.body.classList.toggle('tabs-hidden')
         savePrefs({ tabs: !document.body.classList.contains('tabs-hidden') })
@@ -997,9 +1102,10 @@ function boot(): void {
   document.getElementById('win-close')?.addEventListener('click', () => { void requestCloseWindow() })
 
   void send('ui.prefs.get').then(reply => {
-    const prefs = (reply.ok ?? {}) as { theme?: string | null; tabs?: boolean | null }
+    const prefs = (reply.ok ?? {}) as { theme?: string | null; tabs?: boolean | null; outline?: boolean | null }
     if (prefs.theme) applyTheme(prefs.theme)
     if (prefs.tabs === false) document.body.classList.add('tabs-hidden')
+    if (prefs.outline === true) setOutlineVisible(true)
   })
 
   const restoreSession = (payload: Record<string, unknown>): void => {

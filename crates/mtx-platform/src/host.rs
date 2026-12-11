@@ -315,15 +315,25 @@ impl Host {
             Kind::CloseDecision { message } => self.close_decision(&message),
             Kind::UiPrefsGet => {
                 let prefs = self.prefs.borrow();
-                Reply::ok(id, json!({ "theme": prefs.theme, "tabs": prefs.tabs }))
+                Reply::ok(
+                    id,
+                    json!({ "theme": prefs.theme, "tabs": prefs.tabs, "outline": prefs.outline }),
+                )
             }
-            Kind::UiPrefsSet { theme, tabs } => {
+            Kind::UiPrefsSet {
+                theme,
+                tabs,
+                outline,
+            } => {
                 let mut prefs = self.prefs.borrow_mut();
                 if theme.is_some() {
                     prefs.theme = theme;
                 }
                 if tabs.is_some() {
                     prefs.tabs = tabs;
+                }
+                if outline.is_some() {
+                    prefs.outline = outline;
                 }
                 crate::state::save(&prefs);
                 Reply::ok(id, json!({}))

@@ -10,6 +10,7 @@ use serde_json::{json, Value};
 pub struct Prefs {
     pub theme: Option<String>,
     pub tabs: Option<bool>,
+    pub outline: Option<bool>,
 }
 
 impl Prefs {
@@ -24,11 +25,16 @@ impl Prefs {
             .filter(|theme| matches!(*theme, "light" | "dark" | "system"))
             .map(str::to_owned);
         let tabs = value.get("tabs").and_then(Value::as_bool);
-        Self { theme, tabs }
+        let outline = value.get("outline").and_then(Value::as_bool);
+        Self {
+            theme,
+            tabs,
+            outline,
+        }
     }
 
     pub fn to_json(&self) -> String {
-        json!({ "theme": self.theme, "tabs": self.tabs }).to_string()
+        json!({ "theme": self.theme, "tabs": self.tabs, "outline": self.outline }).to_string()
     }
 }
 
@@ -63,6 +69,7 @@ mod tests {
         let prefs = Prefs {
             theme: Some("dark".into()),
             tabs: Some(false),
+            outline: Some(true),
         };
         assert_eq!(Prefs::parse(&prefs.to_json()), prefs);
     }
@@ -72,5 +79,6 @@ mod tests {
         assert_eq!(Prefs::parse(r#"{"theme":"neon"}"#), Prefs::default());
         assert_eq!(Prefs::parse("{"), Prefs::default());
         assert_eq!(Prefs::parse(r#"{"tabs":true}"#).tabs, Some(true));
+        assert_eq!(Prefs::parse(r#"{"outline":false}"#).outline, Some(false));
     }
 }

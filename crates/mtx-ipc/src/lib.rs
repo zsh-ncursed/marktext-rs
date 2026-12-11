@@ -145,10 +145,11 @@ pub enum Kind {
     },
     /// Прочитать сохранённые предпочтения интерфейса.
     UiPrefsGet,
-    /// Сохранить тему и/или видимость строки вкладок.
+    /// Сохранить тему и/или видимость строки вкладок и outline-панели.
     UiPrefsSet {
         theme: Option<String>,
         tabs: Option<bool>,
+        outline: Option<bool>,
     },
     /// Диагностическая строка интерфейса в журнал ядра (`MTX_TRACE=1`).
     UiLog {
@@ -238,6 +239,7 @@ pub fn parse(raw: &str) -> Parsed {
                 .and_then(Value::as_str)
                 .map(str::to_owned),
             tabs: request.params.get("tabs").and_then(Value::as_bool),
+            outline: request.params.get("outline").and_then(Value::as_bool),
         },
         "ui.log" => match text(&request.params, "message") {
             Ok(message) => Kind::UiLog { message },
@@ -342,16 +344,17 @@ mod tests {
 
     #[test]
     fn parses_ui_prefs() {
-        let Parsed::Command(command) =
-            parse(r#"{"id":3,"method":"ui.prefs.set","params":{"theme":"dark","tabs":false}}"#)
-        else {
+        let Parsed::Command(command) = parse(
+            r#"{"id":3,"method":"ui.prefs.set","params":{"theme":"dark","tabs":false,"outline":true}}"#,
+        ) else {
             panic!("ожидалась команда");
         };
         assert_eq!(
             command.kind,
             Kind::UiPrefsSet {
                 theme: Some("dark".into()),
-                tabs: Some(false)
+                tabs: Some(false),
+                outline: Some(true)
             }
         );
         let Parsed::Command(command) = parse(r#"{"id":4,"method":"ui.prefs.get"}"#) else {
