@@ -3,6 +3,7 @@
 use std::cell::{Cell, RefCell};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
+use std::sync::{Arc, Mutex};
 
 use gtk::prelude::*;
 use tao::event_loop::EventLoopProxy;
@@ -12,7 +13,7 @@ use mtx_ipc::{Command, Event, Kind, Reply};
 use serde_json::json;
 use wry::WebView;
 
-use crate::{dialog, files, mark};
+use crate::{dialog, files, images, mark};
 
 /// Состояние окна, доступное обработчикам команд.
 pub struct Host {
@@ -24,6 +25,9 @@ pub struct Host {
     document_ready: Cell<bool>,
     queue: RefCell<Vec<String>>,
     proxy: EventLoopProxy<UserEvent>,
+    /// Каталоги открытых документов: по ним `mtxfile://` решает, что можно отдать.
+    /// `Arc<Mutex<_>>` нужен, чтобы тот же набор разделил handler кастомной схемы.
+    roots: Arc<Mutex<images::Roots>>,
 }
 
 impl Host {
@@ -32,6 +36,7 @@ impl Host {
         window: gtk::ApplicationWindow,
         proxy: EventLoopProxy<UserEvent>,
         checks: crate::menu::Checks,
+        roots: Arc<Mutex<images::Roots>>,
     ) -> Self {
         let prefs = crate::state::load();
         checks.sync(prefs.theme.as_deref(), prefs.tabs);
@@ -43,6 +48,14 @@ impl Host {
             document_ready: Cell::new(false),
             queue: RefCell::new(Vec::new()),
             proxy,
+            roots,
+        }
+    }
+
+    /// Регистрирует каталог документа, чтобы картинки рядом с ним открывались.
+    pub fn register_document(&self, path: &Path) {
+        if let Some(dir) = path.parent() {
+            self.roots.lock().expect("roots").add(dir);
         }
     }
 
@@ -219,6 +232,7 @@ impl Host {
         match files::read_text(&path) {
             Ok(text) => {
                 mark("doc-opened");
+                self.register_document(&path);
                 self.set_title_from(&path);
                 Reply::ok(
                     0,
@@ -233,6 +247,7 @@ impl Host {
         match files::write_atomic(&path, text) {
             Ok(()) => {
                 mark("doc-saved");
+                self.register_document(&path);
                 self.set_title_from(&path);
                 Reply::ok(0, json!({ "path": path.display().to_string() }))
             }
@@ -276,6 +291,7 @@ impl Host {
                 let source = PathBuf::from(path);
                 match files::rename(&source, &name) {
                     Ok(target) => {
+                        self.register_document(&target);
                         self.set_title_from(&target);
                         Reply::ok(id, json!({ "path": target.display().to_string() }))
                     }

@@ -4,6 +4,7 @@ mod dialog;
 mod files;
 mod geometry;
 mod host;
+mod images;
 mod ipc_link;
 mod menu;
 mod protocol;
@@ -15,6 +16,7 @@ mod webkit;
 use std::cell::RefCell;
 use std::path::PathBuf;
 use std::rc::Rc;
+use std::sync::Arc;
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
@@ -134,6 +136,31 @@ fn main() -> wry::Result<()> {
     // раньше файлов из аргументов, чтобы они стали активной вкладкой.
     let recovered = session::load();
 
+    // Каталоги открытых документов: по ним `mtxfile://` решает, что можно отдать.
+    // Доступен и ядру (при открытии через диалог), и handler'у кастомной схемы.
+    let roots = std::sync::Arc::new(std::sync::Mutex::new(images::Roots::new()));
+    {
+        let mut guard = roots.lock().expect("roots");
+        for path in &startup {
+            if let Some(dir) = path.parent() {
+                guard.add(dir);
+            }
+        }
+        // Вкладки восстановления сессии тоже могут ссылаться на локальные картинки.
+        if let Some(snapshot) = &recovered {
+            if let Some(tabs) = snapshot.get("tabs").and_then(serde_json::Value::as_array) {
+                for tab in tabs {
+                    if let Some(path) = tab.get("path").and_then(serde_json::Value::as_str) {
+                        if let Some(dir) = std::path::Path::new(path).parent() {
+                            guard.add(dir);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    let roots_handler = std::sync::Arc::clone(&roots);
+
     let slot: Rc<RefCell<Option<wry::WebView>>> = Rc::new(RefCell::new(None));
     let (app_menu, checks) = menu::build();
     let host = Rc::new(Host::new(
@@ -141,12 +168,19 @@ fn main() -> wry::Result<()> {
         window.gtk_window().clone(),
         proxy,
         checks,
+        Arc::clone(&roots),
     ));
 
     let ipc_host = Rc::clone(&host);
     let load_host = Rc::clone(&host);
+
     let built = WebViewBuilder::new()
         .with_custom_protocol("mtx".to_owned(), protocol::handler)
+        .with_custom_protocol("mtxfile".to_owned(), move |_id, request| {
+            let uri = request.uri().to_string();
+            let guard = roots_handler.lock().expect("roots");
+            images::serve(&uri, &guard)
+        })
         .with_ipc_handler(move |request| ipc_link::on_message(request.body(), &ipc_host))
         .with_on_page_load_handler(move |event, url| {
             let (label, finished) = match event {
@@ -225,6 +259,7 @@ fn main() -> wry::Result<()> {
             TaoEvent::UserEvent(UserEvent::Menu(id)) => host.dispatch(&id),
             TaoEvent::UserEvent(UserEvent::Open(paths)) => {
                 for path in paths {
+                    host.register_document(&path);
                     match files::read_text(&path) {
                         Ok(text) => {
                             eprintln!(

@@ -6,10 +6,18 @@
  * строк. Полный обход документа на каждый keystroke стоил 14 мс из 24 при бюджете
  * NFR-PERF-3 в 16 мс (docs/BENCH.md, §9.2 п.1): CodeMirror всё равно рисует только
  * видимые строки, поэтому декорации за пределами viewport не нужны.
+ *
+ * Ссылки и картинки обрабатываются как единое целое (`Link`, `Image`): их дочерние
+ * `LinkMark` и `URL` скрываются одной парой диапазонов, а не по отдельности. Иначе
+ * alt-текст склеивался с адресом — `![схема](./pic.png)` показывалось как
+ * `схема./pic.png`, а `[сайт](url)` как `сайтurl`.
  */
 import { syntaxTree } from '@codemirror/language'
 import { type EditorState, type Range } from '@codemirror/state'
 import { type DecorationSet, Decoration, EditorView, ViewPlugin, type ViewUpdate } from '@codemirror/view'
+import type { SyntaxNode } from '@lezer/common'
+
+import { ImageWidget, resolveImageUrl } from './images'
 
 const MAX_INLINE_MARK_LENGTH = 4
 
@@ -43,6 +51,57 @@ export interface DocRange {
 }
 
 /**
+ * Диапазоны, которые надо скрыть у ссылки или картинки: префикс (`[` или `![`)
+ * и суффикс (`](адрес)`). Текст между ними — alt картинки или подпись ссылки —
+ * остаётся видимым.
+ *
+ * Возвращает `null`, если конструкция не разобрана (например, сноска или
+ * автоссылка): тогда узел не трогаем и не спускаемся в его детей, чтобы не
+ * получить ту же склейку другим способом.
+ */
+export function linkHideRanges(
+  state: EditorState,
+  node: SyntaxNode
+): [number, number][] | null {
+  const children: SyntaxNode[] = []
+  for (let child = node.firstChild; child; child = child.nextSibling) children.push(child)
+  if (children.length < 3) return null
+
+  const first = children[0]
+  if (first.name !== 'LinkMark') return null
+
+  // Закрывающая скобка подписи: первый LinkMark после префикса с текстом `]`.
+  const close = children.find(
+    child => child !== first && child.name === 'LinkMark' && state.doc.sliceString(child.from, child.to) === ']'
+  )
+  if (!close) return null
+
+  return [
+    [first.from, first.to],
+    [close.from, node.to]
+  ]
+}
+
+/**
+ * Разбирает `![alt](путь "подсказка")` на alt и локальный путь.
+ * Возвращает `null`, если узел нетипичный: тогда обычное скрытие маркеров
+ * всё равно оставляет документ читаемым.
+ */
+function imageParts(state: EditorState, node: SyntaxNode): { alt: string; target: string } | null {
+  const hide = linkHideRanges(state, node)
+  if (!hide) return null
+  const suffix = state.doc.sliceString(hide[1][0], hide[1][1])
+  if (!suffix.startsWith('](') || !suffix.endsWith(')')) return null
+  let target = suffix.slice(2, -1).trim()
+  if (target.startsWith('<') && target.endsWith('>')) target = target.slice(1, -1)
+  // Необязательный заголовок: `pic.png "подсказка"` или `pic.png 'подсказка'`.
+  const title = target.search(/\s+["']/)
+  if (title > 0) target = target.slice(0, title).trim()
+  if (!target) return null
+  return { alt: state.doc.sliceString(hide[0][1], hide[1][0]), target }
+}
+
+/**
  * Строит декорации для диапазона `range` (по умолчанию — весь документ).
  * Обход `syntaxTree` ограничен диапазоном, поэтому стоимость пропорциональна
  * числу видимых строк, а не размеру файла.
@@ -73,12 +132,53 @@ export function buildDecorations(
         return
       }
 
+      const line = state.doc.lineAt(node.from)
+      const active = line.number === cursorLine
+
+      // Локальную картинку показываем как <img>. На строке с курсором и в
+      // режиме исходника остаётся обычная разметка — её можно править.
+      if (node.name === 'Image' && !active && mode === 'full' && node.from >= from && node.to <= to) {
+        const parts = imageParts(state, node.node)
+        const url = parts ? resolveImageUrl(parts.target) : null
+        if (parts && url) {
+          ranges.push(
+            Decoration.replace({ widget: new ImageWidget(url, parts.alt) }).range(node.from, node.to)
+          )
+          return false
+        }
+      }
+
+      // Ссылка и картинка: скрываем префикс и суффикс одной парой диапазонов и
+      // не спускаемся в детей, иначе их LinkMark/URL обработаются по отдельности
+      // и подпись склеится с адресом.
+      if (node.name === 'Link' || node.name === 'Image') {
+        const hide = linkHideRanges(state, node.node)
+        if (!hide) return false
+
+        const className = node.name === 'Image' ? 'cm-mark-image' : 'cm-mark-link'
+
+        for (const [rawFrom, rawTo] of hide) {
+          const hideFrom = Math.max(from, rawFrom)
+          const hideTo = Math.min(to, rawTo)
+          if (hideTo <= hideFrom) continue
+          if (active) {
+            ranges.push(
+              Decoration.mark({ class: `${className} cm-mark-active` }).range(hideFrom, hideTo)
+            )
+          } else if (mode === 'no-replace') {
+            ranges.push(Decoration.mark({ class: className }).range(hideFrom, hideTo))
+          } else {
+            ranges.push(Decoration.replace({ class: className }).range(hideFrom, hideTo))
+          }
+        }
+        return false
+      }
+
       if (!node.name.endsWith('Mark')) return
       if (node.to - node.from > MAX_INLINE_MARK_LENGTH) return
 
       const className = MARK_CLASSES[node.name] ?? 'cm-mark'
-      const line = state.doc.lineAt(node.from)
-      if (line.number === cursorLine) {
+      if (active) {
         ranges.push(Decoration.mark({ class: `${className} cm-mark-active` }).range(node.from, node.to))
       } else if (mode === 'no-replace') {
         // Маркер остаётся в раскладке: так видно, сколько стоит именно скрытие

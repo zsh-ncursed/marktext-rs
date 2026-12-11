@@ -4,6 +4,7 @@ import { redo, selectAll, undo } from '@codemirror/commands'
 import type { Compartment, EditorState } from '@codemirror/state'
 
 import { createEditor, createTabState, type EditorHandle } from './editor'
+import { setDocumentPath } from './images'
 import { LatencyMeter } from './latency'
 
 interface Reply {
@@ -201,6 +202,15 @@ function boot(): void {
     void send('window.title', { name: displayName(active), dirty: active.dirty })
   }
 
+  /**
+   * Картинки резолвятся относительно каталога активной вкладки. После смены
+   * пути перестраиваем декорации: виджеты уже созданы со старым base path.
+   */
+  const repath = (tab: Tab): void => {
+    setDocumentPath(tab.path)
+    if (tab === active) editor.setDecorations(!tab.sourceMode, tab.decorations)
+  }
+
   interface TabDrag {
     tab: Tab
     x: number
@@ -362,6 +372,7 @@ function boot(): void {
     }
     active = tab
     editor.view.setState(tab.state)
+    setDocumentPath(tab.path)
     editor.setDecorations(!tab.sourceMode, tab.decorations)
     editor.view.scrollDOM.scrollTop = tab.scrollTop
     renderTabs()
@@ -437,6 +448,7 @@ function boot(): void {
     tabs.push(tab)
     active = tab
     editor.view.setState(tab.state)
+    repath(tab)
     editor.view.scrollDOM.scrollTop = 0
     renderTabs()
     updateTitle()
@@ -518,7 +530,10 @@ function boot(): void {
     }
     closeRename()
     renderTabs()
-    if (tab === active) updateTitle()
+    if (tab === active) {
+      repath(tab)
+      updateTitle()
+    }
     showStatus('переименован')
   }
 
@@ -579,6 +594,7 @@ function boot(): void {
     tab.dirty = false
     renderTabs()
     if (tab === active) {
+      repath(tab)
       updateTitle()
       showStatus('сохранён')
     }
@@ -620,6 +636,7 @@ function boot(): void {
       tab.decorations = loaded.decorations
       active = tab
       editor.view.setState(tab.state)
+      repath(tab)
       renderTabs()
       updateTitle()
       showStatus('открыт')
@@ -981,6 +998,7 @@ function boot(): void {
       tab.decorations = document.decorations
       active = tab
       editor.view.setState(tab.state)
+      repath(tab)
       renderTabs()
       updateTitle()
       showStatus('открыт')

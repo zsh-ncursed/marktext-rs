@@ -1,0 +1,201 @@
+// @vitest-environment jsdom
+import { markdown } from '@codemirror/lang-markdown'
+import { syntaxTree } from '@codemirror/language'
+import { EditorState } from '@codemirror/state'
+import { afterEach, describe, expect, it } from 'vitest'
+
+import { setDocumentPath } from './images'
+import { buildDecorations, linkHideRanges } from './wysiwyg'
+
+afterEach(() => setDocumentPath(null))
+
+/**
+ * Состояние с курсором в отдельной пустой строке в конце: декорации скрывают
+ * маркеры только на строках, где курсора нет. Если поставить курсор в начало,
+ * он попадёт на первую строку и она останется «активной».
+ */
+function makeState(doc: string, cursorLine = 0): EditorState {
+  const withCursor = cursorLine === 0 ? doc : doc + '\n' + '\n'.repeat(cursorLine - 1)
+  const anchor = cursorLine === 0 ? 0 : withCursor.length
+  return EditorState.create({
+    doc: withCursor,
+    selection: { anchor },
+    extensions: [markdown()]
+  })
+}
+
+/** Диапазоны, которые декорации скрывают (replace без виджета). */
+function hiddenRanges(doc: string): [number, number][] {
+  const set = buildDecorations(makeState(doc, 1))
+  const out: [number, number][] = []
+  const iter = set.iter()
+  while (iter.value) {
+    if (iter.value.point) out.push([iter.from, iter.to])
+    iter.next()
+  }
+  return out
+}
+
+/** Что реально останется видно: документ минус скрытые диапазоны. */
+function visibleText(doc: string): string {
+  const hidden = hiddenRanges(doc).sort((a, b) => a[0] - b[0])
+  let out = ''
+  let pos = 0
+  for (const [from, to] of hidden) {
+    if (from > pos) out += doc.slice(pos, from)
+    pos = Math.max(pos, to)
+  }
+  return out + doc.slice(pos)
+}
+
+describe('linkHideRanges', () => {
+  it('находит префикс и суффикс ссылки', () => {
+    const doc = 'см. [сайт](https://example.com) конец'
+    const s = makeState(doc)
+    let found: [number, number][] | null = null
+    syntaxTree(s).iterate({
+      enter: node => {
+        if (node.name === 'Link') found = linkHideRanges(s, node.node)
+      }
+    })
+    expect(found).not.toBeNull()
+    const ranges = found as unknown as [number, number][]
+    expect(ranges).toHaveLength(2)
+    expect(doc.slice(ranges[0][0], ranges[0][1])).toBe('[')
+    expect(doc.slice(ranges[1][0], ranges[1][1])).toBe('](https://example.com)')
+  })
+
+  it('находит префикс и суффикс картинки', () => {
+    const doc = '![схема](./pic.png)'
+    const s = makeState(doc)
+    let found: [number, number][] | null = null
+    syntaxTree(s).iterate({
+      enter: node => {
+        if (node.name === 'Image') found = linkHideRanges(s, node.node)
+      }
+    })
+    const ranges = found as unknown as [number, number][]
+    expect(ranges).toHaveLength(2)
+    expect(doc.slice(ranges[0][0], ranges[0][1])).toBe('![')
+    expect(doc.slice(ranges[1][0], ranges[1][1])).toBe('](./pic.png)')
+  })
+})
+
+describe('видимый текст', () => {
+  it('ссылка не склеивает подпись с адресом', () => {
+    expect(visibleText('см. [сайт](https://example.com) конец')).toBe('см. сайт конец')
+  })
+
+  it('картинка не склеивает alt с путём', () => {
+    expect(visibleText('![схема](./pic.png)')).toBe('схема')
+  })
+
+  it('картинка с абсолютным путём', () => {
+    expect(visibleText('![схема](/tmp/imgtest/pic.png)')).toBe('схема')
+  })
+
+  it('картинка с удалённым адресом', () => {
+    expect(visibleText('![лого](https://example.com/logo.png)')).toBe('лого')
+  })
+
+  it('ссылка внутри строки с текстом вокруг', () => {
+    expect(visibleText('до [сайт](https://e.com) после')).toBe('до сайт после')
+  })
+
+  it('две ссылки в одной строке', () => {
+    expect(visibleText('[a](https://a.com) и [b](https://b.com)')).toBe('a и b')
+  })
+
+  it('обычный текст не меняется', () => {
+    expect(visibleText('просто текст без разметки')).toBe('просто текст без разметки')
+  })
+
+  it('жирный и курсив скрывают только маркеры', () => {
+    expect(visibleText('**жирный** и *курсив*')).toBe('жирный и курсив')
+  })
+
+  it('заголовок сохраняет текст, скрывая только решётки', () => {
+    // Пробел после `#` — часть синтаксиса ATX, но он остаётся в раскладке:
+    // скрывается ровно HeaderMark. Так же ведёт себя Mark Text.
+    expect(visibleText('# Заголовок')).toBe(' Заголовок')
+  })
+
+  it('код в бэктиках сохраняет содержимое', () => {
+    expect(visibleText('`код`')).toBe('код')
+  })
+
+  it('картинка в пункте списка: маркер списка скрыт, alt остался', () => {
+    expect(visibleText('- ![схема](./pic.png)')).toBe(' схема')
+  })
+
+  it('ссылка с заголовком-подсказкой', () => {
+    expect(visibleText('[сайт](https://e.com "подсказка")')).toBe('сайт')
+  })
+})
+
+describe('активная строка', () => {
+  it('на строке с курсором ничего не скрывается', () => {
+    const doc = '[сайт](https://example.com)'
+    const set = buildDecorations(makeState(doc, 0))
+    let replaced = 0
+    const iter = set.iter()
+    while (iter.value) {
+      if (iter.value.point) replaced += 1
+      iter.next()
+    }
+    expect(replaced).toBe(0)
+  })
+})
+
+/** Виджеты в наборе декораций. */
+function widgets(doc: string, cursorLine = 1) {
+  const set = buildDecorations(makeState(doc, cursorLine))
+  const found: HTMLElement[] = []
+  const iter = set.iter()
+  while (iter.value) {
+    const widget = (iter.value as unknown as { widget?: { toDOM(): HTMLElement } }).widget
+    if (widget) found.push(widget.toDOM())
+    iter.next()
+  }
+  return found
+}
+
+describe('локальные картинки', () => {
+  it('показывает картинку вместо разметки', () => {
+    setDocumentPath('/docs/note.md')
+    const images = widgets('![схема](./pic.png)')
+    expect(images).toHaveLength(1)
+    const image = images[0].querySelector('img')
+    expect(image?.getAttribute('src')).toBe('mtxfile://localhost/?p=%2Fdocs%2Fpic.png')
+    expect(image?.getAttribute('alt')).toBe('схема')
+  })
+
+  it('убирает заголовок из пути', () => {
+    setDocumentPath('/docs/note.md')
+    const image = widgets('![схема](pic.png "подсказка")')[0].querySelector('img')
+    expect(image?.getAttribute('src')).toBe('mtxfile://localhost/?p=%2Fdocs%2Fpic.png')
+  })
+
+  it('на строке с курсором остаётся разметка', () => {
+    setDocumentPath('/docs/note.md')
+    expect(widgets('![схема](./pic.png)', 0)).toHaveLength(0)
+  })
+
+  it('сетевая картинка не превращается в виджет', () => {
+    setDocumentPath('/docs/note.md')
+    expect(widgets('![лого](https://example.com/logo.png)')).toHaveLength(0)
+  })
+
+  it('режим без декораций не показывает виджет', () => {
+    setDocumentPath('/docs/note.md')
+    const set = buildDecorations(makeState('![схема](./pic.png)', 1), undefined, 'none')
+    const iter = set.iter()
+    let count = 0
+    while (iter.value) {
+      const widget = (iter.value as unknown as { widget?: unknown }).widget
+      if (widget) count += 1
+      iter.next()
+    }
+    expect(count).toBe(0)
+  })
+})

@@ -33,4 +33,11 @@
 #editor .cm-mark-active { color: #9aa0a6; }
 #editor .cm-mark-code { background: rgba(120, 120, 120, 0.12); border-radius: 3px; }
 
+/* Картинка вместо `![](...)` в WYSIWYG-режиме. */
+#editor .cm-image { display: inline-block; max-width: 100%; }
+#editor .cm-image-picture {
+  display: block; max-width: min(100%, 720px); max-height: 60vh;
+  margin: 6px 0; border-radius: 6px; cursor: default;
+}
+
 #editor .cm-selectionBackground { background: rgba(47, 111, 235, 0.18); }
