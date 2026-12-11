@@ -5,6 +5,7 @@ import { Compartment, EditorState, type Extension } from '@codemirror/state'
 import { EditorView, drawSelection, keymap } from '@codemirror/view'
 
 import { readPastePayload, resolvePaste } from './paste'
+import { smartTyping } from './smart'
 import { createLiveMarkdown, type DecorationMode } from './wysiwyg'
 
 export interface EditorOptions {
@@ -102,6 +103,7 @@ function baseExtensions(
     history(),
     drawSelection(),
     EditorView.lineWrapping,
+    ...smartTyping(),
     keymap.of([...defaultKeymap, ...historyKeymap])
   ]
   if (pasteAsMarkdown) {
