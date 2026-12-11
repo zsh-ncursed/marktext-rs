@@ -134,6 +134,8 @@ pub fn build() -> (Menu, Checks) {
         "Копировать",
         Some((Modifiers::CONTROL, Code::KeyC)),
     );
+    item(&edit, "edit.copyHtml", "Копировать как HTML", None);
+    item(&edit, "edit.copyRich", "Копировать как rich text", None);
     item(
         &edit,
         "edit.paste",

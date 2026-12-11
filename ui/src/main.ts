@@ -846,6 +846,33 @@ function boot(): void {
     }
   }
 
+  /** Копирует выделение как HTML (FR-EDIT-8); rich text добавляет plain-фолбэк. */
+  const copyHtmlSelection = async (rich: boolean): Promise<void> => {
+    const view = editor.view
+    const { from, to } = view.state.selection.main
+    const text = view.state.doc.sliceString(from, to)
+    if (!text) {
+      showStatus('выделите текст')
+      return
+    }
+    const reply = await send('markdown.toHtml', { text })
+    if (reply.error) {
+      showStatus(describe(reply))
+      return
+    }
+    const html = String(reply.ok?.html ?? '')
+    try {
+      const items: Record<string, Blob> = {
+        'text/html': new Blob([html], { type: 'text/html' })
+      }
+      if (rich) items['text/plain'] = new Blob([text], { type: 'text/plain' })
+      await navigator.clipboard.write([new ClipboardItem(items)])
+    } catch {
+      await navigator.clipboard.writeText(html)
+    }
+    showStatus('скопировано как HTML')
+  }
+
   const pasteFromClipboard = async (): Promise<void> => {
     try {
       const text = await navigator.clipboard.readText()
@@ -900,6 +927,8 @@ function boot(): void {
       case 'edit.quickInsert': openInsertMenu(); break
       case 'edit.cut': void copySelection(true); break
       case 'edit.copy': void copySelection(false); break
+      case 'edit.copyHtml': void copyHtmlSelection(false); break
+      case 'edit.copyRich': void copyHtmlSelection(true); break
       case 'edit.paste': void pasteFromClipboard(); break
       case 'format.bold': applyInline('bold'); break
       case 'format.italic': applyInline('italic'); break
@@ -953,6 +982,13 @@ function boot(): void {
 
   window.addEventListener('marktext:command', event => {
     dispatchCommand((event as CustomEvent<string>).detail)
+  })
+
+  window.addEventListener('marktext:open-url', event => {
+    const url = (event as CustomEvent<string>).detail
+    void send('app.openUrl', { url }).then(reply => {
+      if (reply.error) showStatus(describe(reply))
+    })
   })
 
   window.addEventListener(

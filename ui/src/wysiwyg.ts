@@ -317,5 +317,42 @@ export function taskClickHandler() {
   })
 }
 
+/** URL ссылки в позиции `pos`, если там есть `Link` или автоссылка. */
+export function linkUrlAt(state: EditorState, pos: number): string | null {
+  let node: SyntaxNode | null = syntaxTree(state).resolveInner(pos, 1)
+  while (node && node.name !== 'Link' && node.name !== 'Autolink') node = node.parent
+  if (!node) return null
+
+  let url: string | null = null
+  syntaxTree(state).iterate({
+    from: node.from,
+    to: node.to,
+    enter(child) {
+      if (child.name === 'URL') url = state.doc.sliceString(child.from, child.to)
+    }
+  })
+  if (url) return url
+
+  const raw = state.doc.sliceString(node.from, node.to)
+  const autolink = /^<?https?:\/\/[^>\s]+>?$/i.exec(raw)
+  return autolink ? autolink[0].replace(/^<|>$/g, '') : null
+}
+
+/** Ctrl+Click по ссылке открывает её в браузере (FR-EDIT-12). */
+export function linkClickHandler() {
+  return EditorView.domEventHandlers({
+    click(event, view) {
+      if (!(event.ctrlKey || event.metaKey) || event.button !== 0) return false
+      const pos = view.posAtCoords({ x: event.clientX, y: event.clientY })
+      if (pos === null) return false
+      const url = linkUrlAt(view.state, pos)
+      if (!url) return false
+      event.preventDefault()
+      window.dispatchEvent(new CustomEvent<string>('marktext:open-url', { detail: url }))
+      return true
+    }
+  })
+}
+
 /** Рабочий режим: то, что подключается в приложении. */
 export const liveMarkdown = createLiveMarkdown('full')

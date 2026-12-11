@@ -12,6 +12,7 @@ path = "src/main.rs"
 [dependencies]
 mtx-assets = { path = "../mtx-assets" }
 mtx-ipc = { path = "../mtx-ipc" }
+mtx-markdown = { path = "../mtx-markdown" }
 serde_json.workspace = true
 tao = "0.38"
 wry = "0.58"

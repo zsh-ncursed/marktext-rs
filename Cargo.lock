@@ -1565,6 +1565,7 @@ dependencies = [
  "gtk",
  "mtx-assets",
  "mtx-ipc",
+ "mtx-markdown",
  "muda",
  "serde_json",
  "tao",

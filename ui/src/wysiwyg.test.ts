@@ -6,7 +6,7 @@ import { GFM } from '@lezer/markdown'
 import { afterEach, describe, expect, it } from 'vitest'
 
 import { setDocumentPath } from './images'
-import { buildDecorations, linkHideRanges, taskToggleSpec } from './wysiwyg'
+import { buildDecorations, linkHideRanges, linkUrlAt, taskToggleSpec } from './wysiwyg'
 
 afterEach(() => setDocumentPath(null))
 
@@ -227,5 +227,24 @@ describe('чекбоксы task-list', () => {
 
   it('не трогает другой текст', () => {
     expect(taskToggleSpec(makeState('- item', 1), 2, 4)).toBeNull()
+  })
+})
+
+describe('Ctrl+Click по ссылкам', () => {
+  it('достаёт URL из обычной ссылки', () => {
+    const doc = 'см. [сайт](https://example.com/page)'
+    const state = makeState(doc)
+    expect(linkUrlAt(state, doc.indexOf('сайт') + 1)).toBe('https://example.com/page')
+  })
+
+  it('достаёт URL из автоссылки', () => {
+    const doc = 'см. <https://example.com>'
+    const state = makeState(doc)
+    expect(linkUrlAt(state, doc.indexOf('example') + 2)).toBe('https://example.com')
+  })
+
+  it('возвращает null вне ссылки', () => {
+    const state = makeState('обычный текст')
+    expect(linkUrlAt(state, 4)).toBeNull()
   })
 })

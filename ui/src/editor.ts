@@ -9,7 +9,7 @@ import { EditorView, drawSelection, keymap } from '@codemirror/view'
 import { readPastePayload, resolvePaste } from './paste'
 import { smartTyping } from './smart'
 import { formatToolbar } from './toolbar'
-import { createLiveMarkdown, taskClickHandler, type DecorationMode } from './wysiwyg'
+import { createLiveMarkdown, linkClickHandler, taskClickHandler, type DecorationMode } from './wysiwyg'
 
 export interface EditorOptions {
   parent: HTMLElement
@@ -113,6 +113,7 @@ function baseExtensions(
     keymap.of(foldKeymap),
     ...smartTyping(),
     taskClickHandler(),
+    linkClickHandler(),
     formatToolbar(),
     keymap.of([...defaultKeymap, ...historyKeymap])
   ]

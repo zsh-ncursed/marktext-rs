@@ -302,6 +302,10 @@ impl Host {
                 Ok(()) => Reply::ok(id, json!({ "revealed": path })),
                 Err(error) => Reply::err(id, error.code, error.message),
             },
+            Kind::OpenUrl { url } => match files::open_url(&url) {
+                Ok(()) => Reply::ok(id, json!({ "opened": url })),
+                Err(error) => Reply::err(id, error.code, error.message),
+            },
             Kind::WindowTitle { name, dirty } => {
                 self.set_title(&name, dirty);
                 Reply::ok(id, json!({ "title": name }))
@@ -343,6 +347,11 @@ impl Host {
                     eprintln!("[ui] {message}");
                 }
                 Reply::ok(id, json!({}))
+            }
+            Kind::MarkdownToHtml { text } => {
+                let html =
+                    mtx_markdown::to_html_document(&text, &mtx_markdown::ParseOptions::marktext());
+                Reply::ok(id, json!({ "html": html }))
             }
             Kind::SessionSave { payload } => match crate::session::save(&payload) {
                 Ok(()) => Reply::ok(id, json!({})),

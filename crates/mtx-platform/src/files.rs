@@ -150,6 +150,23 @@ pub fn reveal(path: &Path) -> Result<(), FileError> {
         .map_err(|error| FileError::new("FS_REVEAL", format!("xdg-open: {error}")))
 }
 
+/// Разрешённые схемы для внешнего открытия.
+fn url_scheme_allowed(url: &str) -> bool {
+    url.starts_with("http://") || url.starts_with("https://") || url.starts_with("mailto:")
+}
+
+/// Открыть внешний URL браузером по умолчанию (Ctrl+Click по ссылке).
+pub fn open_url(url: &str) -> Result<(), FileError> {
+    if !url_scheme_allowed(url) {
+        return Err(FileError::new("URL_REJECTED", "недопустимая схема ссылки"));
+    }
+    std::process::Command::new("xdg-open")
+        .arg(url)
+        .spawn()
+        .map(|_| ())
+        .map_err(|error| FileError::new("URL_OPEN", format!("xdg-open: {error}")))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -208,6 +225,16 @@ mod tests {
         fs::write(&path, [0xFF, 0xFE, 0x41]).expect("seed");
         assert_eq!(read_text(&path).expect_err("must fail").code, "ENCODING");
         let _ = fs::remove_file(&path);
+    }
+
+    #[test]
+    fn open_url_allows_web_schemes_only() {
+        assert!(url_scheme_allowed("https://example.com"));
+        assert!(url_scheme_allowed("http://example.com"));
+        assert!(url_scheme_allowed("mailto:test@example.com"));
+        assert!(!url_scheme_allowed("javascript:alert(1)"));
+        assert!(!url_scheme_allowed("file:///etc/passwd"));
+        assert!(!url_scheme_allowed("not a url"));
     }
 
     fn rename_dir(name: &str) -> PathBuf {

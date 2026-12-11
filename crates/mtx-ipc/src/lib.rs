@@ -132,6 +132,10 @@ pub enum Kind {
     FileReveal {
         path: String,
     },
+    /// Открыть внешний URL в браузере по умолчанию (Ctrl+Click по ссылке).
+    OpenUrl {
+        url: String,
+    },
     /// Заголовок окна: имя активной вкладки и признак несохранённых правок.
     WindowTitle {
         name: String,
@@ -154,6 +158,10 @@ pub enum Kind {
     /// Диагностическая строка интерфейса в журнал ядра (`MTX_TRACE=1`).
     UiLog {
         message: String,
+    },
+    /// HTML по Markdown-тексту: для копирования выделения (FR-EDIT-8).
+    MarkdownToHtml {
+        text: String,
     },
     /// Снимок вкладок для восстановления после аварийного завершения.
     SessionSave {
@@ -224,6 +232,13 @@ pub fn parse(raw: &str) -> Parsed {
             }
         }
         "app.quit" => Kind::AppQuit,
+        "app.openUrl" => match text(&request.params, "url") {
+            Ok(url) => Kind::OpenUrl { url },
+            Err(mut reply) => {
+                reply.id = id;
+                return Parsed::Rejected(reply);
+            }
+        },
         "app.closeDecision" => match text(&request.params, "message") {
             Ok(message) => Kind::CloseDecision { message },
             Err(mut reply) => {
@@ -243,6 +258,13 @@ pub fn parse(raw: &str) -> Parsed {
         },
         "ui.log" => match text(&request.params, "message") {
             Ok(message) => Kind::UiLog { message },
+            Err(mut reply) => {
+                reply.id = id;
+                return Parsed::Rejected(reply);
+            }
+        },
+        "markdown.toHtml" => match text(&request.params, "text") {
+            Ok(text) => Kind::MarkdownToHtml { text },
             Err(mut reply) => {
                 reply.id = id;
                 return Parsed::Rejected(reply);
@@ -399,6 +421,28 @@ mod tests {
             command.kind,
             Kind::FileReveal {
                 path: "/a.md".into()
+            }
+        );
+        let Parsed::Command(command) =
+            parse(r#"{"id":6,"method":"app.openUrl","params":{"url":"https://example.com"}}"#)
+        else {
+            panic!("ожидалась команда");
+        };
+        assert_eq!(
+            command.kind,
+            Kind::OpenUrl {
+                url: "https://example.com".into()
+            }
+        );
+        let Parsed::Command(command) =
+            parse(r##"{"id":7,"method":"markdown.toHtml","params":{"text":"# Заголовок"}}"##)
+        else {
+            panic!("ожидалась команда");
+        };
+        assert_eq!(
+            command.kind,
+            Kind::MarkdownToHtml {
+                text: "# Заголовок".into()
             }
         );
     }
