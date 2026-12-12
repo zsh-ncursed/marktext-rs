@@ -41,8 +41,12 @@
   max-width: 46rem;
   margin: 0 auto;
   padding: 0 24px;
-  caret-color: #2f6feb;
+  caret-color: var(--caret);
 }
+
+/* CodeMirror рисует курсор сам: его border-left по умолчанию чёрный и не
+   зависит от caret-color. Явно красим его цветом текущей темы. */
+#editor .cm-cursor, #editor .cm-dropCursor { border-left-color: var(--caret); }
 
 #editor .cm-line { padding: 0; }
 

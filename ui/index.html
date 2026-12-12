@@ -6,12 +6,12 @@
     <title>marktext-rs</title>
     <!-- Каркас рисуется этим inline-стилем до загрузки JS (NFR-PERF-1: окно ≤ 300 мс). -->
     <style>
-      :root { color-scheme: light dark; --bg: #fbfbfa; --fg: #1f2328; --bar: #f0f0ee; --line: #d8d8d4; --muted: #6b7280; }
+      :root { color-scheme: light dark; --bg: #fbfbfa; --fg: #1f2328; --bar: #f0f0ee; --line: #d8d8d4; --muted: #6b7280; --caret: #2f6feb; }
       @media (prefers-color-scheme: dark) {
-        :root { --bg: #1e1f22; --fg: #e6e6e6; --bar: #26272b; --line: #35363b; --muted: #9aa0a6; }
+        :root { --bg: #1e1f22; --fg: #e6e6e6; --bar: #26272b; --line: #35363b; --muted: #9aa0a6; --caret: #e6e6e6; }
       }
-      :root[data-theme="light"] { --bg: #fbfbfa; --fg: #1f2328; --bar: #f0f0ee; --line: #d8d8d4; --muted: #6b7280; }
-      :root[data-theme="dark"] { --bg: #1e1f22; --fg: #e6e6e6; --bar: #26272b; --line: #35363b; --muted: #9aa0a6; }
+      :root[data-theme="light"] { --bg: #fbfbfa; --fg: #1f2328; --bar: #f0f0ee; --line: #d8d8d4; --muted: #6b7280; --caret: #2f6feb; }
+      :root[data-theme="dark"] { --bg: #1e1f22; --fg: #e6e6e6; --bar: #26272b; --line: #35363b; --muted: #9aa0a6; --caret: #e6e6e6; }
       * { box-sizing: border-box; }
       html, body { margin: 0; height: 100%; background: var(--bg); color: var(--fg); }
       body { font: 14px/1.4 system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif; overflow: hidden; }
