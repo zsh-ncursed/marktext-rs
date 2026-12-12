@@ -7,6 +7,7 @@ import { Compartment, EditorState, type Extension } from '@codemirror/state'
 import { EditorView, drawSelection, keymap } from '@codemirror/view'
 
 import { readPastePayload, resolvePaste } from './paste'
+import { searchHighlighting } from './search'
 import { smartTyping } from './smart'
 import { formatToolbar } from './toolbar'
 import {
@@ -127,6 +128,7 @@ function baseExtensions(
     imageClickHandler(),
     imageResizeHandler(),
     formatToolbar(),
+    searchHighlighting,
     keymap.of([...defaultKeymap, ...historyKeymap])
   ]
   if (pasteAsMarkdown) {

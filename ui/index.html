@@ -103,6 +103,25 @@
       <div id="workspace">
         <aside id="outline" aria-label="Оглавление" hidden></aside>
         <main id="surface"><div id="editor" aria-label="Редактор Markdown"></div></main>
+        <div id="find" hidden>
+          <div id="find-row">
+            <input id="find-input" type="text" placeholder="Найти" autocomplete="off" spellcheck="false"
+                   aria-label="Найти" />
+            <span id="find-count" aria-live="polite"></span>
+            <button id="find-case" type="button" class="find-toggle" title="Учитывать регистр" aria-pressed="false">Aa</button>
+            <button id="find-word" type="button" class="find-toggle" title="Слово целиком" aria-pressed="false">Сл</button>
+            <button id="find-regex" type="button" class="find-toggle" title="Регулярное выражение" aria-pressed="false">.*</button>
+            <button id="find-prev" type="button" title="Предыдущее (Shift+F3)" aria-label="Предыдущее">↑</button>
+            <button id="find-next" type="button" title="Следующее (F3)" aria-label="Следующее">↓</button>
+            <button id="find-close" type="button" title="Закрыть (Esc)" aria-label="Закрыть поиск">×</button>
+          </div>
+          <div id="find-replace-row">
+            <input id="find-replacement" type="text" placeholder="Заменить на" autocomplete="off" spellcheck="false"
+                   aria-label="Заменить на" />
+            <button id="find-replace" type="button" title="Заменить">Заменить</button>
+            <button id="find-replace-all" type="button" title="Заменить всё">Всё</button>
+          </div>
+        </div>
       </div>
     </div>
     <div id="tab-menu" class="context-menu" role="menu" hidden></div>

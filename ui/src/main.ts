@@ -10,6 +10,14 @@ import { applyFormat, formatSelection, insertLinkSelection, type InlineKind } fr
 import { setDocumentPath } from './images'
 import { LatencyMeter } from './latency'
 import { extractOutline } from './outline'
+import {
+  expandReplacement,
+  findMatches,
+  nextMatchIndex,
+  setSearchQuery,
+  type MatchRange,
+  type SearchQuery
+} from './search'
 import { imageDestination, type ImageTarget } from './wysiwyg'
 import {
   columnAt,
@@ -901,6 +909,169 @@ function boot(): void {
     editor.view.focus()
   }
 
+  // ---- Поиск и замена по документу (FR-SEARCH-1) ----
+
+  const findBar = document.getElementById('find')
+  const findInput = document.getElementById('find-input') as HTMLInputElement | null
+  const findCount = document.getElementById('find-count')
+  const findReplacement = document.getElementById('find-replacement') as HTMLInputElement | null
+  const findReplaceRow = document.getElementById('find-replace-row')
+
+  const findOptions = { caseSensitive: false, regexp: false, wholeWord: false }
+  let found: MatchRange[] = []
+  let foundIndex = -1
+
+  const currentQuery = (): SearchQuery => ({
+    text: findInput?.value ?? '',
+    ...findOptions
+  })
+
+  const updateFindCount = (): void => {
+    if (!findCount) return
+    if (!findInput?.value) {
+      findCount.textContent = ''
+      findCount.classList.remove('empty')
+      return
+    }
+    if (found.length === 0) {
+      findCount.textContent = 'нет'
+      findCount.classList.add('empty')
+      return
+    }
+    findCount.classList.remove('empty')
+    findCount.textContent = `${foundIndex + 1}/${found.length}`
+  }
+
+  const selectMatch = (index: number): void => {
+    const match = found[index]
+    if (!match) return
+    foundIndex = index
+    editor.view.dispatch({
+      selection: { anchor: match.from, head: match.to },
+      scrollIntoView: true
+    })
+    updateFindCount()
+  }
+
+  /** Пересчитывает совпадения и подсветку; курсор остаётся на месте. */
+  const applySearch = (): void => {
+    const query = currentQuery()
+    found = findMatches(editor.view.state.doc.toString(), query)
+    editor.view.dispatch({ effects: setSearchQuery.of(query.text ? query : null) })
+    const cursor = editor.view.state.selection.main
+    foundIndex = found.length > 0 ? nextMatchIndex(found, cursor.from, 1) : -1
+    updateFindCount()
+  }
+
+  const findStep = (direction: 1 | -1): void => {
+    if (!findBar || findBar.hidden) {
+      openFind('find')
+      return
+    }
+    if (found.length === 0) {
+      applySearch()
+      return
+    }
+    const selection = editor.view.state.selection.main
+    const cursor = direction === 1 ? selection.to : selection.from
+    selectMatch(nextMatchIndex(found, cursor, direction))
+  }
+
+  const openFind = (mode: 'find' | 'replace' = 'find'): void => {
+    if (!findBar || !findInput) return
+    findBar.hidden = false
+    if (findReplaceRow) findReplaceRow.hidden = mode !== 'replace'
+    // Выделенный текст в пределах строки подставляется в запрос.
+    const selection = editor.view.state.selection.main
+    if (!findInput.value && !selection.empty) {
+      const selected = editor.view.state.sliceDoc(selection.from, selection.to)
+      if (selected && !selected.includes('\n')) findInput.value = selected
+    }
+    applySearch()
+    findInput.focus()
+    findInput.select()
+    if (mode === 'replace') findReplacement?.focus()
+  }
+
+  const closeFind = (): void => {
+    if (!findBar || findBar.hidden) return
+    findBar.hidden = true
+    found = []
+    foundIndex = -1
+    editor.view.dispatch({ effects: setSearchQuery.of(null) })
+    editor.view.focus()
+  }
+
+  const replaceCurrent = (): void => {
+    const match = found[foundIndex]
+    if (!match) return
+    const text = expandReplacement(findReplacement?.value ?? '', match)
+    editor.view.dispatch({
+      changes: { from: match.from, to: match.to, insert: text },
+      userEvent: 'input.replace'
+    })
+    applySearch()
+    findInput?.focus()
+  }
+
+  const replaceAll = (): void => {
+    const all = findMatches(editor.view.state.doc.toString(), currentQuery())
+    if (all.length === 0) {
+      showStatus('нет совпадений')
+      return
+    }
+    const replacement = findReplacement?.value ?? ''
+    editor.view.dispatch({
+      changes: all.map(match => ({
+        from: match.from,
+        to: match.to,
+        insert: expandReplacement(replacement, match)
+      })),
+      userEvent: 'input.replace'
+    })
+    showStatus(`заменено: ${all.length}`)
+    applySearch()
+    findInput?.focus()
+  }
+
+  findInput?.addEventListener('input', applySearch)
+  findInput?.addEventListener('keydown', event => {
+    if (event.key === 'Enter') {
+      event.preventDefault()
+      findStep(event.shiftKey ? -1 : 1)
+    } else if (event.key === 'Escape') {
+      event.preventDefault()
+      closeFind()
+    }
+  })
+  findReplacement?.addEventListener('keydown', event => {
+    if (event.key === 'Enter') {
+      event.preventDefault()
+      replaceCurrent()
+    } else if (event.key === 'Escape') {
+      event.preventDefault()
+      closeFind()
+    }
+  })
+  document.getElementById('find-next')?.addEventListener('click', () => findStep(1))
+  document.getElementById('find-prev')?.addEventListener('click', () => findStep(-1))
+  document.getElementById('find-close')?.addEventListener('click', closeFind)
+  document.getElementById('find-replace')?.addEventListener('click', replaceCurrent)
+  document.getElementById('find-replace-all')?.addEventListener('click', replaceAll)
+  for (const [id, option] of [
+    ['find-case', 'caseSensitive'],
+    ['find-word', 'wholeWord'],
+    ['find-regex', 'regexp']
+  ] as const) {
+    const button = document.getElementById(id)
+    button?.addEventListener('click', () => {
+      findOptions[option] = !findOptions[option]
+      button.setAttribute('aria-pressed', String(findOptions[option]))
+      applySearch()
+      findInput?.focus()
+    })
+  }
+
   const requestCloseWindow = async (): Promise<void> => {
     try {
       const dirty = tabs.filter(tab => tab.dirty)
@@ -944,6 +1115,10 @@ function boot(): void {
       case 'edit.copyRich': void copyHtmlSelection(true); break
       case 'edit.paste': void pasteFromClipboard(); break
       case 'edit.pastePlain': void pasteFromClipboard(); break
+      case 'edit.find': openFind('find'); break
+      case 'edit.replace': openFind('replace'); break
+      case 'edit.findNext': findStep(1); break
+      case 'edit.findPrevious': findStep(-1); break
       case 'format.bold': applyInline('bold'); break
       case 'format.italic': applyInline('italic'); break
       case 'format.underline': applyInline('underline'); break
@@ -1112,6 +1287,22 @@ function boot(): void {
     moveTab(tabs.indexOf(drag.tab), tabs.indexOf(target))
   })
   document.addEventListener('keydown', event => {
+    const mod = event.ctrlKey || event.metaKey
+    if (mod && event.key.toLowerCase() === 'f') {
+      event.preventDefault()
+      openFind('find')
+      return
+    }
+    if (mod && event.key.toLowerCase() === 'h') {
+      event.preventDefault()
+      openFind('replace')
+      return
+    }
+    if (event.key === 'F3') {
+      event.preventDefault()
+      findStep(event.shiftKey ? -1 : 1)
+      return
+    }
     if (event.key === 'Escape' && tabMenu && !tabMenu.hidden) {
       event.preventDefault()
       hideTabMenu()

@@ -155,6 +155,26 @@ pub fn build() -> (Menu, Checks) {
         Some((Modifiers::CONTROL, Code::KeyA)),
     );
     item(&edit, "edit.quickInsert", "Быстрая вставка блока", None);
+    separator(&edit);
+    item(
+        &edit,
+        "edit.find",
+        "Найти",
+        Some((Modifiers::CONTROL, Code::KeyF)),
+    );
+    item(
+        &edit,
+        "edit.findNext",
+        "Найти следующее",
+        Some((Modifiers::empty(), Code::F3)),
+    );
+    item(&edit, "edit.findPrevious", "Найти предыдущее", None);
+    item(
+        &edit,
+        "edit.replace",
+        "Заменить",
+        Some((Modifiers::CONTROL, Code::KeyH)),
+    );
 
     let paragraph = Submenu::new("Абзац", true);
     for level in 1..=6 {
