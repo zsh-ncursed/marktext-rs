@@ -1,0 +1,362 @@
+//! Каталог команд: единственный источник и для нативного меню (§7.1), и для
+//! команда-палитры (§7.5).
+//!
+//! Меню и палитра не должны расходиться, поэтому подписи, акселераторы и
+//! порядок пунктов описаны здесь один раз. `menu.rs` разворачивает таблицу в
+//! `muda`, а `commands.catalog` отдаёт её интерфейсу как JSON.
+//!
+//! Порядок групп повторяет меню Mark Text: Файл, Правка, Абзац,
+//! Форматирование, Таблица, Окно, Тема, Просмотр, Справка. `None` внутри
+//! группы — разделитель.
+
+use muda::accelerator::{Code, Modifiers};
+use serde_json::{json, Value};
+
+pub struct Item {
+    pub id: &'static str,
+    pub title: &'static str,
+    /// Сочетание клавиш: `muda` вешает его как акселератор меню, палитра
+    /// показывает подписью.
+    pub accel: Option<(Modifiers, Code)>,
+}
+
+pub struct Group {
+    pub title: &'static str,
+    /// Пункты в порядке меню; `None` — разделитель.
+    pub entries: &'static [Option<Item>],
+}
+
+const fn cmd(
+    id: &'static str,
+    title: &'static str,
+    accel: Option<(Modifiers, Code)>,
+) -> Option<Item> {
+    Some(Item { id, title, accel })
+}
+
+/// `Ctrl+Shift+S` собирается из битов без оператора `|`: таблица константная.
+const CTRL_SHIFT: Modifiers = Modifiers::CONTROL.union(Modifiers::SHIFT);
+
+pub const GROUPS: &[Group] = &[
+    Group {
+        title: "Файл",
+        entries: &[
+            cmd(
+                "tabs.new",
+                "Новая вкладка",
+                Some((Modifiers::CONTROL, Code::KeyT)),
+            ),
+            cmd(
+                "file.open",
+                "Открыть…",
+                Some((Modifiers::CONTROL, Code::KeyO)),
+            ),
+            None,
+            cmd(
+                "file.save",
+                "Сохранить",
+                Some((Modifiers::CONTROL, Code::KeyS)),
+            ),
+            cmd(
+                "file.saveAs",
+                "Сохранить как…",
+                Some((CTRL_SHIFT, Code::KeyS)),
+            ),
+            None,
+            cmd(
+                "tabs.close",
+                "Закрыть вкладку",
+                Some((Modifiers::CONTROL, Code::KeyW)),
+            ),
+            cmd("app.quit", "Выход", Some((Modifiers::CONTROL, Code::KeyQ))),
+        ],
+    },
+    Group {
+        title: "Правка",
+        entries: &[
+            cmd(
+                "edit.undo",
+                "Отменить",
+                Some((Modifiers::CONTROL, Code::KeyZ)),
+            ),
+            cmd("edit.redo", "Повторить", Some((CTRL_SHIFT, Code::KeyZ))),
+            None,
+            cmd(
+                "edit.cut",
+                "Вырезать",
+                Some((Modifiers::CONTROL, Code::KeyX)),
+            ),
+            cmd(
+                "edit.copy",
+                "Копировать",
+                Some((Modifiers::CONTROL, Code::KeyC)),
+            ),
+            cmd("edit.copyHtml", "Копировать как HTML", None),
+            cmd("edit.copyRich", "Копировать как rich text", None),
+            cmd(
+                "edit.paste",
+                "Вставить",
+                Some((Modifiers::CONTROL, Code::KeyV)),
+            ),
+            cmd(
+                "edit.pastePlain",
+                "Вставить как plain text",
+                Some((CTRL_SHIFT, Code::KeyV)),
+            ),
+            cmd(
+                "edit.selectAll",
+                "Выделить всё",
+                Some((Modifiers::CONTROL, Code::KeyA)),
+            ),
+            cmd("edit.quickInsert", "Быстрая вставка блока", None),
+            None,
+            cmd("edit.find", "Найти", Some((Modifiers::CONTROL, Code::KeyF))),
+            cmd(
+                "edit.findNext",
+                "Найти следующее",
+                Some((Modifiers::empty(), Code::F3)),
+            ),
+            cmd("edit.findPrevious", "Найти предыдущее", None),
+            cmd(
+                "edit.replace",
+                "Заменить",
+                Some((Modifiers::CONTROL, Code::KeyH)),
+            ),
+        ],
+    },
+    Group {
+        title: "Абзац",
+        entries: &[
+            cmd("paragraph.h1", "Заголовок 1", None),
+            cmd("paragraph.h2", "Заголовок 2", None),
+            cmd("paragraph.h3", "Заголовок 3", None),
+            cmd("paragraph.h4", "Заголовок 4", None),
+            cmd("paragraph.h5", "Заголовок 5", None),
+            cmd("paragraph.h6", "Заголовок 6", None),
+            cmd("paragraph.paragraph", "Обычный текст", None),
+            None,
+            cmd("paragraph.quote", "Цитата", None),
+            cmd("paragraph.ul", "Маркированный список", None),
+            cmd("paragraph.ol", "Нумерованный список", None),
+            cmd("paragraph.task", "Список задач", None),
+        ],
+    },
+    Group {
+        title: "Форматирование",
+        entries: &[
+            cmd(
+                "format.bold",
+                "Жирный",
+                Some((Modifiers::CONTROL, Code::KeyB)),
+            ),
+            cmd(
+                "format.italic",
+                "Курсив",
+                Some((Modifiers::CONTROL, Code::KeyI)),
+            ),
+            cmd(
+                "format.underline",
+                "Подчёркнутый",
+                Some((Modifiers::CONTROL, Code::KeyU)),
+            ),
+            cmd("format.strike", "Зачёркнутый", None),
+            cmd("format.highlight", "Выделение", None),
+            cmd("format.code", "Код", None),
+            cmd("format.math", "Формула", None),
+            cmd("format.superscript", "Верхний индекс", None),
+            cmd("format.subscript", "Нижний индекс", None),
+            cmd("format.link", "Ссылка", None),
+            cmd("format.image", "Картинка", None),
+        ],
+    },
+    Group {
+        title: "Таблица",
+        entries: &[
+            cmd("table.insert", "Вставить таблицу", None),
+            None,
+            cmd("table.row.above", "Строка выше", None),
+            cmd("table.row.below", "Строка ниже", None),
+            cmd("table.row.delete", "Удалить строку", None),
+            None,
+            cmd("table.column.left", "Столбец слева", None),
+            cmd("table.column.right", "Столбец справа", None),
+            cmd("table.column.delete", "Удалить столбец", None),
+            None,
+            cmd("table.align", "Выравнивание столбца", None),
+        ],
+    },
+    Group {
+        title: "Окно",
+        entries: &[
+            cmd("window.minimize", "Свернуть", None),
+            cmd("window.close", "Закрыть окно", None),
+        ],
+    },
+    Group {
+        title: "Тема",
+        entries: &[
+            cmd("theme.light", "Светлая", None),
+            cmd("theme.dark", "Тёмная", None),
+            cmd("theme.system", "Как в системе", None),
+        ],
+    },
+    Group {
+        title: "Просмотр",
+        entries: &[
+            cmd(
+                "view.commandPalette",
+                "Команда-палитра",
+                Some((CTRL_SHIFT, Code::KeyP)),
+            ),
+            None,
+            cmd(
+                "view.source",
+                "Режим исходника",
+                Some((Modifiers::CONTROL, Code::KeyE)),
+            ),
+            cmd("view.tabs", "Строка вкладок", None),
+            cmd("view.outline", "Outline", None),
+        ],
+    },
+    Group {
+        title: "Справка",
+        entries: &[cmd("help.about", "О программе", None)],
+    },
+];
+
+/// Подпись горячей клавиши для палитры: `Ctrl+Shift+S`.
+pub fn shortcut(accel: (Modifiers, Code)) -> String {
+    let (mods, code) = accel;
+    let mut parts: Vec<&str> = Vec::with_capacity(4);
+    if mods.contains(Modifiers::CONTROL) {
+        parts.push("Ctrl");
+    }
+    if mods.contains(Modifiers::SHIFT) {
+        parts.push("Shift");
+    }
+    if mods.contains(Modifiers::ALT) {
+        parts.push("Alt");
+    }
+    if mods.contains(Modifiers::META) {
+        parts.push("Meta");
+    }
+    let key = key_label(code);
+    if parts.is_empty() {
+        return key;
+    }
+    format!("{}+{key}", parts.join("+"))
+}
+
+/// `KeyS` → `S`, `Digit1` → `1`, `F3` → `F3`.
+fn key_label(code: Code) -> String {
+    let name = code.to_string();
+    if let Some(letter) = name.strip_prefix("Key") {
+        return letter.to_owned();
+    }
+    if let Some(digit) = name.strip_prefix("Digit") {
+        return digit.to_owned();
+    }
+    name
+}
+
+/// Каталог для интерфейса: группы с пунктами и подписями сочетаний.
+pub fn catalog() -> Value {
+    let groups: Vec<Value> = GROUPS
+        .iter()
+        .map(|group| {
+            let items: Vec<Value> = group
+                .entries
+                .iter()
+                .flatten()
+                .map(|item| {
+                    json!({
+                        "id": item.id,
+                        "title": item.title,
+                        "shortcut": item.accel.map(shortcut),
+                    })
+                })
+                .collect();
+            json!({ "title": group.title, "items": items })
+        })
+        .collect();
+    json!({ "groups": groups })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::HashSet;
+
+    fn ids() -> Vec<&'static str> {
+        GROUPS
+            .iter()
+            .flat_map(|group| group.entries.iter().flatten())
+            .map(|item| item.id)
+            .collect()
+    }
+
+    #[test]
+    fn command_ids_are_unique() {
+        let all = ids();
+        let unique: HashSet<&str> = all.iter().copied().collect();
+        assert_eq!(
+            all.len(),
+            unique.len(),
+            "повторяющийся идентификатор команды"
+        );
+    }
+
+    #[test]
+    fn every_item_has_a_title() {
+        for id in ids() {
+            let item = GROUPS
+                .iter()
+                .flat_map(|group| group.entries.iter().flatten())
+                .find(|item| item.id == id)
+                .expect("пункт найден");
+            assert!(!item.title.is_empty(), "пустая подпись у {id}");
+        }
+    }
+
+    #[test]
+    fn shortcut_uses_familiar_names() {
+        assert_eq!(shortcut((Modifiers::CONTROL, Code::KeyS)), "Ctrl+S");
+        assert_eq!(shortcut((CTRL_SHIFT, Code::KeyS)), "Ctrl+Shift+S");
+        assert_eq!(shortcut((Modifiers::empty(), Code::F3)), "F3");
+        assert_eq!(
+            shortcut((Modifiers::CONTROL | Modifiers::ALT, Code::KeyP)),
+            "Ctrl+Alt+P"
+        );
+    }
+
+    #[test]
+    fn palette_command_is_in_the_catalog() {
+        assert!(ids().contains(&"view.commandPalette"));
+    }
+
+    #[test]
+    fn catalog_json_lists_items_with_shortcuts() {
+        let catalog = catalog();
+        let groups = catalog["groups"].as_array().expect("группы");
+        assert_eq!(groups.len(), GROUPS.len());
+        let view = groups
+            .iter()
+            .find(|group| group["title"] == "Просмотр")
+            .expect("группа «Просмотр»");
+        let palette = view["items"]
+            .as_array()
+            .expect("пункты")
+            .iter()
+            .find(|item| item["id"] == "view.commandPalette")
+            .expect("команда палитры");
+        assert_eq!(palette["shortcut"], "Ctrl+Shift+P");
+        // Пункт без сочетания отдаётся как `null`, а не пустой строкой.
+        let outline = view["items"]
+            .as_array()
+            .expect("пункты")
+            .iter()
+            .find(|item| item["id"] == "view.outline")
+            .expect("outline");
+        assert!(outline["shortcut"].is_null());
+    }
+}

@@ -124,6 +124,15 @@
         </div>
       </div>
     </div>
+    <div id="palette" hidden>
+      <div id="palette-panel" role="dialog" aria-modal="true" aria-label="Команда-палитра">
+        <input id="palette-input" type="text" placeholder="Команда…" autocomplete="off" spellcheck="false"
+               role="combobox" aria-expanded="true" aria-controls="palette-list" aria-autocomplete="list"
+               aria-label="Поиск команды" />
+        <div id="palette-list" role="listbox" aria-label="Команды"></div>
+        <p id="palette-empty" hidden>Ничего не найдено</p>
+      </div>
+    </div>
     <div id="tab-menu" class="context-menu" role="menu" hidden></div>
     <div id="insert-menu" class="context-menu" role="menu" hidden></div>
     <div id="rename" hidden>

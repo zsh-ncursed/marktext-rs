@@ -187,6 +187,13 @@ pub enum Kind {
     BenchReport {
         payload: Value,
     },
+    /// Каталог команд для палитры (§7.5): подписи, группы и сочетания.
+    CommandsCatalog,
+    /// Выполнить команду по идентификатору. Палитра идёт тем же путём, что и
+    /// меню: решение «ядро или интерфейс» принимает `Host::dispatch`.
+    CommandRun {
+        id: String,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -336,6 +343,14 @@ pub fn parse(raw: &str) -> Parsed {
         },
         "session.save" => Kind::SessionSave {
             payload: request.params.clone(),
+        },
+        "commands.catalog" => Kind::CommandsCatalog,
+        "command.run" => match text(&request.params, "id") {
+            Ok(id) => Kind::CommandRun { id },
+            Err(mut reply) => {
+                reply.id = id;
+                return Parsed::Rejected(reply);
+            }
         },
         "bench.report" => Kind::BenchReport {
             payload: request.params.clone(),
@@ -565,5 +580,33 @@ mod tests {
         let event = Event::document_opened("/tmp/a.md", "# a\n".into(), "startup");
         assert_eq!(event.payload["reason"], "startup");
         assert!(event.payload.get("at").is_none());
+    }
+
+    #[test]
+    fn parses_command_catalog_and_run() {
+        let Parsed::Command(command) = parse(r#"{"id":2,"method":"commands.catalog"}"#) else {
+            panic!("ожидалась команда");
+        };
+        assert_eq!(command.kind, Kind::CommandsCatalog);
+        let Parsed::Command(command) =
+            parse(r#"{"id":3,"method":"command.run","params":{"id":"format.bold"}}"#)
+        else {
+            panic!("ожидалась команда");
+        };
+        assert_eq!(
+            command.kind,
+            Kind::CommandRun {
+                id: "format.bold".into()
+            }
+        );
+    }
+
+    #[test]
+    fn command_run_without_id_keeps_its_reply_id() {
+        let Parsed::Rejected(reply) = parse(r#"{"id":8,"method":"command.run"}"#) else {
+            panic!("ожидался отказ");
+        };
+        assert_eq!(reply.id, 8);
+        assert_eq!(reply.error.unwrap().code, "BAD_PARAMS");
     }
 }

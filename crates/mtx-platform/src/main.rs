@@ -1,5 +1,6 @@
 //! `marktext-rs` shell: tao window + wry WebView, assets served over `mtx://`.
 
+mod commands;
 mod dialog;
 mod dnd;
 mod files;

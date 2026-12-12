@@ -10,6 +10,7 @@ import { applyFormat, formatSelection, insertLinkSelection, type InlineKind } fr
 import { setDocumentPath } from './images'
 import { LatencyMeter } from './latency'
 import { extractOutline } from './outline'
+import { flattenCatalog, moveSelection, rankItems, type PaletteItem } from './palette'
 import {
   expandReplacement,
   findMatches,
@@ -1072,6 +1073,122 @@ function boot(): void {
     })
   }
 
+  // ---- Команда-палитра (FR-SEARCH-4) ----
+
+  const paletteLayer = document.getElementById('palette')
+  const paletteInput = document.getElementById('palette-input') as HTMLInputElement | null
+  const paletteList = document.getElementById('palette-list')
+  const paletteEmpty = document.getElementById('palette-empty')
+
+  let catalog: PaletteItem[] = []
+  let shown: PaletteItem[] = []
+  let shownIndex = 0
+
+  /** Каталог запрашивается один раз: из него же строится нативное меню. */
+  const loadCatalog = async (): Promise<void> => {
+    if (catalog.length > 0) return
+    const reply = await send('commands.catalog')
+    if (reply.error) {
+      showStatus(`каталог команд: ${describe(reply)}`)
+      return
+    }
+    catalog = flattenCatalog(reply.ok)
+  }
+
+  const markPaletteSelection = (): void => {
+    paletteList?.querySelectorAll<HTMLElement>('.palette-row').forEach((row, index) => {
+      row.setAttribute('aria-selected', String(index === shownIndex))
+    })
+    paletteList
+      ?.querySelector<HTMLElement>(`#palette-row-${shownIndex}`)
+      ?.scrollIntoView({ block: 'nearest' })
+    paletteInput?.setAttribute(
+      'aria-activedescendant',
+      shown.length > 0 ? `palette-row-${shownIndex}` : ''
+    )
+  }
+
+  const paletteRow = (entry: PaletteItem, index: number): HTMLButtonElement => {
+    const row = document.createElement('button')
+    row.type = 'button'
+    row.className = 'palette-row'
+    row.id = `palette-row-${index}`
+    row.dataset.commandId = entry.id
+    row.setAttribute('role', 'option')
+    row.setAttribute('aria-selected', String(index === shownIndex))
+
+    const title = document.createElement('span')
+    title.className = 'palette-title'
+    title.textContent = entry.title
+    const group = document.createElement('span')
+    group.className = 'palette-group'
+    group.textContent = entry.group
+    row.append(title, group)
+    if (entry.shortcut) {
+      const shortcut = document.createElement('kbd')
+      shortcut.className = 'palette-shortcut'
+      shortcut.textContent = entry.shortcut
+      row.append(shortcut)
+    }
+
+    row.addEventListener('click', () => void runCommand(entry.id))
+    row.addEventListener('mousemove', () => {
+      if (shownIndex === index) return
+      shownIndex = index
+      markPaletteSelection()
+    })
+    return row
+  }
+
+  const renderPalette = (): void => {
+    if (!paletteList) return
+    shown = rankItems(catalog, paletteInput?.value ?? '')
+    shownIndex = 0
+    paletteList.replaceChildren(...shown.map((entry, index) => paletteRow(entry, index)))
+    if (paletteEmpty) paletteEmpty.hidden = shown.length > 0
+    markPaletteSelection()
+  }
+
+  const openPalette = async (): Promise<void> => {
+    if (!paletteLayer || !paletteInput) return
+    await loadCatalog()
+    paletteInput.value = ''
+    paletteLayer.hidden = false
+    renderPalette()
+    paletteInput.focus()
+  }
+
+  const closePalette = (): void => {
+    if (!paletteLayer || paletteLayer.hidden) return
+    paletteLayer.hidden = true
+    editor.view.focus()
+  }
+
+  const movePalette = (delta: number): void => {
+    shownIndex = moveSelection(shownIndex, delta, shown.length)
+    markPaletteSelection()
+  }
+
+  /**
+   * Запуск идёт через ядро: оно решает, исполнить команду само (окно, диалоги)
+   * или вернуть её интерфейсу событием `command.execute` — как из меню.
+   */
+  const runCommand = async (id: string): Promise<void> => {
+    closePalette()
+    const reply = await send('command.run', { id })
+    if (reply.error) showStatus(`команда ${id}: ${describe(reply)}`)
+  }
+
+  const runPalette = (): void => {
+    const entry = shown[shownIndex]
+    if (entry) void runCommand(entry.id)
+  }
+
+  paletteInput?.addEventListener('input', renderPalette)
+  paletteLayer?.addEventListener('mousedown', event => {
+    if (event.target === paletteLayer) closePalette()
+  })
+
   const requestCloseWindow = async (): Promise<void> => {
     try {
       const dirty = tabs.filter(tab => tab.dirty)
@@ -1156,6 +1273,7 @@ function boot(): void {
       case 'table.column.delete': applyTable((state, line, column) => deleteColumn(state, line, column)); break
       case 'table.align': applyTableAlignment(); break
       case 'view.source': toggleSource(); break
+      case 'view.commandPalette': void openPalette(); break
       case 'view.outline': toggleOutline(); break
       case 'view.tabs':
         document.body.classList.toggle('tabs-hidden')
@@ -1287,7 +1405,30 @@ function boot(): void {
     moveTab(tabs.indexOf(drag.tab), tabs.indexOf(target))
   })
   document.addEventListener('keydown', event => {
+    // Палитра перехватывает клавиши раньше редактора и поиска.
+    if (paletteLayer && !paletteLayer.hidden) {
+      if (event.key === 'Escape') {
+        event.preventDefault()
+        closePalette()
+        return
+      }
+      if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+        event.preventDefault()
+        movePalette(event.key === 'ArrowDown' ? 1 : -1)
+        return
+      }
+      if (event.key === 'Enter') {
+        event.preventDefault()
+        runPalette()
+        return
+      }
+    }
     const mod = event.ctrlKey || event.metaKey
+    if (mod && event.shiftKey && event.key.toLowerCase() === 'p') {
+      event.preventDefault()
+      void openPalette()
+      return
+    }
     if (mod && event.key.toLowerCase() === 'f') {
       event.preventDefault()
       openFind('find')

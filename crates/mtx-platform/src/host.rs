@@ -412,6 +412,13 @@ impl Host {
                 Ok(()) => Reply::ok(id, json!({})),
                 Err(reply) => reply,
             },
+            Kind::CommandsCatalog => Reply::ok(id, crate::commands::catalog()),
+            Kind::CommandRun { id: command } => {
+                // Тот же путь, что и у меню: часть команд исполняет ядро,
+                // остальные уходят интерфейсу событием `command.execute`.
+                self.dispatch(&command);
+                Reply::ok(id, json!({ "id": command }))
+            }
             Kind::BenchReport { payload } => {
                 // Результат замеров печатается одной строкой, чтобы его можно было
                 // вычитать из stdout и разобрать в scripts/bench.sh.
