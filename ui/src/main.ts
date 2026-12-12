@@ -4,6 +4,7 @@ import { redo, selectAll, undo } from '@codemirror/commands'
 import type { Compartment, EditorState } from '@codemirror/state'
 
 import { blockInsertSpec, QUICK_INSERT_TEMPLATES } from './blocks'
+import { tabIdAtPoint } from './drop'
 import { createEditor, createTabState, type EditorHandle } from './editor'
 import { applyFormat, formatSelection, insertLinkSelection, type InlineKind } from './format'
 import { setDocumentPath } from './images'
@@ -1247,6 +1248,41 @@ function boot(): void {
     scheduleSessionSave()
   }
 
+  /** Файл, брошенный на вкладку, открывается в ней (FR-FILE-1). */
+  const openDroppedAt = async (tab: Tab, dropped: { path: string; text: string }): Promise<void> => {
+    if (tab.dirty) {
+      const choice = await askClose(`Вкладка «${displayName(tab)}» изменена. Заменить её файлом?`)
+      if (choice === 'cancel') {
+        // Бросок не теряем: файл открывается отдельной вкладкой.
+        addTab({ text: dropped.text, path: dropped.path })
+        return
+      }
+      if (choice === 'save' && !(await saveTab(tab))) return
+    }
+    const document = createTabState(dropped.text, {
+      onChange: () => { markDirty(tab); scheduleSessionSave() }
+    })
+    tab.path = dropped.path
+    tab.name = basename(dropped.path)
+    tab.dirty = false
+    tab.initial = false
+    tab.sourceMode = false
+    tab.scrollTop = 0
+    tab.state = document.state
+    tab.decorations = document.decorations
+    if (tab === active) {
+      editor.view.setState(tab.state)
+      // `repath` задаёт путь активному документу: для чужой вкладки его
+      // трогать нельзя, путь применится при переключении.
+      repath(tab)
+      renderOutline()
+    }
+    renderTabs()
+    updateTitle()
+    showStatus('открыт во вкладке')
+    scheduleSessionSave()
+  }
+
   const onKernelEvent = (event: string, payload: Record<string, unknown>): void => {
     if (event === 'command.execute') {
       dispatchCommand(String(payload.id ?? ''))
@@ -1260,6 +1296,17 @@ function boot(): void {
     const path = String(payload.path ?? '')
     const text = String(payload.text ?? '')
     if (focusExisting(path)) return
+    // Точка сброса приходит только для файлов, брошенных в окно.
+    const at = payload.at as { x?: unknown; y?: unknown } | undefined
+    if (at && typeof at.x === 'number' && typeof at.y === 'number') {
+      const id = tabIdAtPoint(at.x, at.y)
+      const target = id === null ? null : tabs.find(tab => tab.id === id) ?? null
+      // Закреплённую вкладку не подменяем: файл откроется отдельной.
+      if (target && !target.pinned) {
+        void openDroppedAt(target, { path, text })
+        return
+      }
+    }
     const replacement = tabs.length === 1 && tabs[0].initial && !tabs[0].dirty
     if (replacement) {
       const document = createTabState(text, { onChange: () => { if (active) markDirty(active); scheduleSessionSave() } })

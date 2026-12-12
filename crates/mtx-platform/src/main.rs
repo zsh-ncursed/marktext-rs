@@ -262,8 +262,8 @@ fn main() -> wry::Result<()> {
     // интерфейса редактора.
     {
         let drop_host = Rc::clone(&host);
-        dnd::connect(&built.webview(), move |paths| {
-            drop_host.open_paths(&paths, "drop");
+        dnd::connect(&built.webview(), move |paths, at| {
+            drop_host.open_paths_at(&paths, "drop", Some(at));
         });
     }
 

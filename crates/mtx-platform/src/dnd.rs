@@ -17,11 +17,12 @@ use gtk::prelude::*;
 /// Цель, по которой приходит список перетащенных файлов.
 const URI_LIST: &str = "text/uri-list";
 
-/// Вешает обработчики переноса файлов на WebView: `on_drop` получает пути.
+/// Вешает обработчики переноса файлов на WebView: `on_drop` получает пути
+/// и точку сброса в координатах страницы.
 ///
 /// Перенос текста внутри редактора не перехватывается — у него нет `uri-list`,
 /// поэтому CodeMirror продолжает работать с собственным drag&drop.
-pub fn connect<W>(webview: &W, on_drop: impl Fn(Vec<PathBuf>) + 'static)
+pub fn connect<W>(webview: &W, on_drop: impl Fn(Vec<PathBuf>, (i32, i32)) + 'static)
 where
     W: IsA<gtk::Widget> + 'static,
 {
@@ -52,7 +53,7 @@ where
         });
     }
 
-    webview.connect_drag_data_received(move |_, context, _, _, data, _info, time| {
+    webview.connect_drag_data_received(move |_, context, x, y, data, _info, time| {
         if !pending.replace(false) {
             return;
         }
@@ -64,7 +65,7 @@ where
         // Перенос завершаем сами: WebKit о нём не знает.
         context.drop_finish(!paths.is_empty(), time);
         if !paths.is_empty() {
-            on_drop(paths);
+            on_drop(paths, (x, y));
         }
     });
 }

@@ -69,6 +69,20 @@ impl Event {
         }
     }
 
+    /// Файл, брошенный в окно. `at` — точка сброса в координатах страницы:
+    /// по ней интерфейс решает, открыть файл в конкретной вкладке или новой.
+    pub fn document_dropped(path: &str, text: String, at: (i32, i32)) -> Self {
+        Self {
+            event: "doc.opened",
+            payload: json!({
+                "path": path,
+                "text": text,
+                "reason": "drop",
+                "at": { "x": at.0, "y": at.1 },
+            }),
+        }
+    }
+
     pub fn document_saved(path: &str) -> Self {
         Self {
             event: "doc.saved",
@@ -535,5 +549,21 @@ mod tests {
             command(r#"{"id":4,"method":"app.quit"}"#).kind,
             Kind::AppQuit
         );
+    }
+
+    #[test]
+    fn dropped_document_carries_drop_point() {
+        let event = Event::document_dropped("/tmp/a.md", "# a\n".into(), (120, 40));
+        assert_eq!(event.event, "doc.opened");
+        assert_eq!(event.payload["reason"], "drop");
+        assert_eq!(event.payload["at"]["x"], 120);
+        assert_eq!(event.payload["at"]["y"], 40);
+    }
+
+    #[test]
+    fn plain_document_event_has_no_drop_point() {
+        let event = Event::document_opened("/tmp/a.md", "# a\n".into(), "startup");
+        assert_eq!(event.payload["reason"], "startup");
+        assert!(event.payload.get("at").is_none());
     }
 }

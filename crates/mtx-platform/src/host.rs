@@ -62,7 +62,13 @@ impl Host {
     /// Открывает пути вкладками. Общий вход для drag&drop, второго запуска
     /// и файлов из командной строки: у всех трёх одинаковые проверки и лог.
     pub fn open_paths(&self, paths: &[PathBuf], reason: &str) {
-        for path in paths {
+        self.open_paths_at(paths, reason, None);
+    }
+
+    /// То же, но с точкой сброса: по ней интерфейс открывает файл в той
+    /// вкладке, на которую его бросили (FR-FILE-1).
+    pub fn open_paths_at(&self, paths: &[PathBuf], reason: &str, at: Option<(i32, i32)>) {
+        for (index, path) in paths.iter().enumerate() {
             if !path.is_file() {
                 eprintln!("[doc] пропущен (не файл): {}", path.display());
                 continue;
@@ -75,11 +81,16 @@ impl Host {
                         path.display(),
                         text.chars().count()
                     );
-                    self.push(&Event::document_opened(
-                        &path.display().to_string(),
-                        text,
-                        reason,
-                    ));
+                    let path_text = path.display().to_string();
+                    // Точку сброса получает только первый файл: остальные
+                    // из той же пачки становятся обычными вкладками.
+                    let event = match at {
+                        Some(point) if index == 0 => {
+                            Event::document_dropped(&path_text, text, point)
+                        }
+                        _ => Event::document_opened(&path_text, text, reason),
+                    };
+                    self.push(&event);
                 }
                 Err(error) => eprintln!("[doc] {}: {}", error.code, error.message),
             }
