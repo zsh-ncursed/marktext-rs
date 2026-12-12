@@ -56,4 +56,9 @@ describe('resolveImageUrl', () => {
     const url = 'mtxfile://localhost/?p=%2Ftmp%2Fpic.png'
     expect(resolveImageUrl(url)).toBe(url)
   })
+
+  it('отбрасывает суффикс ресайза из пути', () => {
+    setDocumentPath('/docs/note.md')
+    expect(target(resolveImageUrl('./pic.png =300x200'))).toBe('/docs/pic.png')
+  })
 })

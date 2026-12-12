@@ -6,7 +6,14 @@ import { GFM } from '@lezer/markdown'
 import { afterEach, describe, expect, it } from 'vitest'
 
 import { setDocumentPath } from './images'
-import { buildDecorations, imageAt, linkHideRanges, linkUrlAt, taskToggleSpec } from './wysiwyg'
+import {
+  buildDecorations,
+  imageAt,
+  imageSizeSpec,
+  linkHideRanges,
+  linkUrlAt,
+  taskToggleSpec
+} from './wysiwyg'
 
 afterEach(() => setDocumentPath(null))
 
@@ -199,6 +206,29 @@ describe('локальные картинки', () => {
     }
     expect(count).toBe(0)
   })
+
+  it('применяет сохранённый размер и показывает ручку', () => {
+    setDocumentPath('/docs/note.md')
+    const wrap = widgets('![схема](./pic.png =300x200)')[0]
+    const image = wrap.querySelector('img')
+    expect(image?.style.width).toBe('300px')
+    expect(image?.style.height).toBe('200px')
+    expect(wrap.querySelector('.cm-image-resize')).not.toBeNull()
+  })
+
+  it('читает размер после подсказки', () => {
+    setDocumentPath('/docs/note.md')
+    const image = widgets('![схема](pic.png "подсказка" =300x200)')[0].querySelector('img')
+    expect(image?.getAttribute('src')).toBe('mtxfile://localhost/?p=%2Fdocs%2Fpic.png')
+    expect(image?.style.width).toBe('300px')
+  })
+
+  it('запоминает диапазон узла на виджете', () => {
+    const doc = '![схема](./pic.png =300x200)'
+    setDocumentPath('/docs/note.md')
+    const wrap = widgets(doc)[0]
+    expect(doc.slice(Number(wrap.dataset.imageFrom), Number(wrap.dataset.imageTo))).toBe(doc)
+  })
 })
 
 describe('чекбоксы task-list', () => {
@@ -260,5 +290,36 @@ describe('imageAt', () => {
 
   it('возвращает null вне картинки', () => {
     expect(imageAt(makeState('обычный текст'), 4)).toBeNull()
+  })
+
+  it('читает размер и подсказку', () => {
+    const doc = '![схема](pic.png "подсказка" =300x200)'
+    const info = imageAt(makeState(doc), 4)
+    expect(info).toMatchObject({
+      target: 'pic.png',
+      title: '"подсказка"',
+      width: 300,
+      height: 200
+    })
+    expect(doc.slice(info?.from, info?.to)).toBe('pic.png "подсказка" =300x200')
+  })
+
+  it('записывает новый размер, сохраняя подсказку', () => {
+    const doc = '![схема](pic.png "подсказка" =300x200)'
+    const state = makeState(doc)
+    const info = imageAt(state, 4)
+    expect(info).not.toBeNull()
+    const spec = imageSizeSpec(state, info!, 640, 480)
+    expect(spec?.changes[0].insert).toBe('![схема](pic.png "подсказка" =640x480)')
+    expect(state.update(spec!).state.doc.toString()).toBe(
+      '![схема](pic.png "подсказка" =640x480)'
+    )
+  })
+
+  it('не пишет пустой или неизменённый размер', () => {
+    const state = makeState('![схема](./pic.png =300x200)')
+    const info = imageAt(state, 4)!
+    expect(imageSizeSpec(state, info, 0, 200)).toBeNull()
+    expect(imageSizeSpec(state, info, 300, 200)).toBeNull()
   })
 })

@@ -62,11 +62,18 @@
 #editor .cm-mark-code { background: rgba(120, 120, 120, 0.12); border-radius: 3px; }
 
 /* Картинка вместо `![](...)` в WYSIWYG-режиме. */
-#editor .cm-image { display: inline-block; max-width: 100%; }
+#editor .cm-image { display: inline-block; max-width: 100%; position: relative; }
 #editor .cm-image-picture {
   display: block; max-width: min(100%, 720px); max-height: 60vh;
   margin: 6px 0; border-radius: 6px; cursor: default;
 }
+#editor .cm-image-resize {
+  position: absolute; right: 2px; bottom: 8px; width: 12px; height: 12px;
+  border-right: 2px solid #2f6feb; border-bottom: 2px solid #2f6feb;
+  border-radius: 0 0 3px 0; cursor: nwse-resize; opacity: 0;
+  transition: opacity 0.12s ease;
+}
+#editor .cm-image:hover .cm-image-resize { opacity: 1; }
 
 #editor .cm-selectionBackground { background: rgba(47, 111, 235, 0.18); }
 

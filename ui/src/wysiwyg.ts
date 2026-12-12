@@ -13,7 +13,7 @@
  * `схема./pic.png`, а `[сайт](url)` как `сайтurl`.
  */
 import { syntaxTree } from '@codemirror/language'
-import { type EditorState, type Range } from '@codemirror/state'
+import { EditorSelection, type EditorState, type Range } from '@codemirror/state'
 import {
   type DecorationSet,
   Decoration,
@@ -118,23 +118,87 @@ export function linkHideRanges(
   ]
 }
 
-/**
- * Разбирает `![alt](путь "подсказка")` на alt и локальный путь.
- * Возвращает `null`, если узел нетипичный: тогда обычное скрытие маркеров
- * всё равно оставляет документ читаемым.
- */
-function imageParts(state: EditorState, node: SyntaxNode): { alt: string; target: string } | null {
+interface ImageParts {
+  alt: string
+  target: string
+  title?: string
+  angle?: boolean
+  width?: number
+  height?: number
+}
+
+/** Разбирает содержимое `(...)`: путь, подсказку и суффикс размера. */
+function parseImageDestination(rawInput: string): Omit<ImageParts, 'alt'> | null {
+  let raw = rawInput.trim()
+
+  // Размер может стоять и после подсказки: `pic.png "титл" =300x200`.
+  let width: number | undefined
+  let height: number | undefined
+  const size = /\s*=\s*(\d+)x(\d+)\s*$/.exec(raw)
+  if (size) {
+    raw = raw.slice(0, size.index).trim()
+    width = Number(size[1])
+    height = Number(size[2])
+  }
+
+  // Необязательный заголовок: `pic.png "подсказка"` или `pic.png 'подсказка'`.
+  let title: string | undefined
+  const quoted = /^(.*?)\s+(["'])([\s\S]*)\2$/.exec(raw)
+  if (quoted) {
+    raw = quoted[1].trim()
+    title = `${quoted[2]}${quoted[3]}${quoted[2]}`
+  }
+
+  const angle = raw.startsWith('<') && raw.endsWith('>')
+  if (angle) raw = raw.slice(1, -1)
+  if (!raw) return null
+  return { target: raw, title, angle, width, height }
+}
+
+/** Разбирает обычную картинку, распознанную синтаксическим деревом. */
+function imageParts(state: EditorState, node: SyntaxNode): ImageParts | null {
   const hide = linkHideRanges(state, node)
   if (!hide) return null
   const suffix = state.doc.sliceString(hide[1][0], hide[1][1])
   if (!suffix.startsWith('](') || !suffix.endsWith(')')) return null
-  let target = suffix.slice(2, -1).trim()
-  if (target.startsWith('<') && target.endsWith('>')) target = target.slice(1, -1)
-  // Необязательный заголовок: `pic.png "подсказка"` или `pic.png 'подсказка'`.
-  const title = target.search(/\s+["']/)
-  if (title > 0) target = target.slice(0, title).trim()
-  if (!target) return null
-  return { alt: state.doc.sliceString(hide[0][1], hide[1][0]), target }
+  const parsed = parseImageDestination(suffix.slice(2, -1))
+  if (!parsed) return null
+  return { alt: state.doc.sliceString(hide[0][1], hide[1][0]), ...parsed }
+}
+
+interface SizedImage {
+  from: number
+  to: number
+  parts: ImageParts
+}
+
+/**
+ * GFM-парсер обрывает `Image` на `![...]`, если в адресе есть пробел перед
+ * `=ШxВ`. такие картинки разбираем отдельно и рисуем целиком.
+ * Сканируем с запасом до начала видимой области, чтобы картинка, начавшаяся
+ * выше viewport, не терялась.
+ */
+function sizedImages(state: EditorState, range: DocRange): SizedImage[] {
+  const scanFrom = Math.max(0, range.from - 512)
+  const text = state.doc.sliceString(scanFrom, range.to)
+  const found: SizedImage[] = []
+  const re = /!\[([^\]]*)\]\(([^)]*)\)/g
+  for (let match = re.exec(text); match; match = re.exec(text)) {
+    const parts = parseImageDestination(match[2])
+    if (!parts || parts.width === undefined || parts.height === undefined) continue
+    found.push({
+      from: scanFrom + match.index,
+      to: scanFrom + match.index + match[0].length,
+      parts: { alt: match[1], ...parts }
+    })
+  }
+  return found
+}
+
+/** Картинка с размером по точному диапазону узла. */
+function sizedImageAt(state: EditorState, from: number, to: number): ImageTarget | null {
+  const found = sizedImages(state, { from, to }).find(item => item.from === from && item.to === to)
+  return found ? sizedInfo(found) : null
 }
 
 /**
@@ -155,6 +219,38 @@ export function buildDecorations(
   // `none` — контрольная точка: тот же редактор и та же разметка, но без декораций.
   if (mode === 'none') return Decoration.none
 
+  // Картинки с ` =ШxВ` GFM не разбирает, поэтому добавляем их отдельно.
+  // На строке с курсором и для сетевых адресов оставляем обычную разметку.
+  const sized = sizedImages(state, { from, to }).filter(
+    item =>
+      mode === 'full' &&
+      item.from >= from &&
+      item.to <= to &&
+      state.doc.lineAt(item.from).number !== cursorLine &&
+      resolveImageUrl(item.parts.target) !== null
+  )
+  const covered = (nodeFrom: number, nodeTo: number): boolean =>
+    sized.some(item => nodeFrom < item.to && nodeTo > item.from)
+
+  if (mode === 'full') {
+    for (const item of sized) {
+      const url = resolveImageUrl(item.parts.target)
+      if (!url) continue
+      ranges.push(
+        Decoration.replace({
+          widget: new ImageWidget(
+            url,
+            item.parts.alt,
+            item.from,
+            item.to,
+            item.parts.width,
+            item.parts.height
+          )
+        }).range(item.from, item.to)
+      )
+    }
+  }
+
   syntaxTree(state).iterate({
     from,
     to,
@@ -166,6 +262,14 @@ export function buildDecorations(
         const line = state.doc.lineAt(node.from)
         ranges.push(Decoration.line({ class: `cm-heading cm-h${level}` }).range(line.from))
         return
+      }
+
+      // Обрывки `![...]` от GFM-парсера не должны рисоваться поверх виджета.
+      if (
+        covered(node.from, node.to) &&
+        (node.name === 'Image' || node.name === 'Link' || node.name === 'URL' || node.name.endsWith('Mark'))
+      ) {
+        return false
       }
 
       const line = state.doc.lineAt(node.from)
@@ -190,7 +294,16 @@ export function buildDecorations(
         const url = parts ? resolveImageUrl(parts.target) : null
         if (parts && url) {
           ranges.push(
-            Decoration.replace({ widget: new ImageWidget(url, parts.alt) }).range(node.from, node.to)
+            Decoration.replace({
+              widget: new ImageWidget(
+                url,
+                parts.alt,
+                node.from,
+                node.to,
+                parts.width,
+                parts.height
+              )
+            }).range(node.from, node.to)
           )
           return false
         }
@@ -354,26 +467,191 @@ export function linkClickHandler() {
   })
 }
 
-/** Метаданные картинки под курсором: диапазон пути и сам путь. */
+/** Метаданные картинки: диапазон содержимого `(...)`, путь, подсказка и размер. */
 export interface ImageTarget {
   from: number
   to: number
   alt: string
   target: string
+  title?: string
+  angle?: boolean
+  width?: number
+  height?: number
+  nodeFrom: number
+  nodeTo: number
 }
 
-/** Находит картинку в позиции `pos` и возвращает диапазон её пути. */
-export function imageAt(state: EditorState, pos: number): ImageTarget | null {
-  let node: SyntaxNode | null = syntaxTree(state).resolveInner(pos, 1)
-  while (node && node.name !== 'Image') node = node.parent
-  if (!node) return null
+/** Собирает содержимое `(...)` обратно, сохраняя подсказку и угловые скобки. */
+export function imageDestination(
+  info: Pick<ImageTarget, 'target' | 'title' | 'angle'>,
+  size?: { width: number; height: number }
+): string {
+  const path = info.angle ? `<${info.target}>` : info.target
+  const title = info.title ? ` ${info.title}` : ''
+  const suffix = size ? ` =${Math.round(size.width)}x${Math.round(size.height)}` : ''
+  return `${path}${title}${suffix}`
+}
 
+/** Собирает `ImageTarget` из разобранных частей и диапазонов. */
+function imageTarget(
+  parts: ImageParts,
+  from: number,
+  to: number,
+  nodeFrom: number,
+  nodeTo: number
+): ImageTarget {
+  return {
+    from,
+    to,
+    alt: parts.alt,
+    target: parts.target,
+    title: parts.title,
+    angle: parts.angle,
+    width: parts.width,
+    height: parts.height,
+    nodeFrom,
+    nodeTo
+  }
+}
+
+/** Диапазон содержимого `(...)` у картинки с размером. */
+function sizedInfo(item: SizedImage): ImageTarget {
+  return imageTarget(
+    item.parts,
+    item.from + item.parts.alt.length + 4,
+    item.to - 1,
+    item.from,
+    item.to
+  )
+}
+
+/** Данные картинки по разобранному узлу дерева. */
+function imageInfo(state: EditorState, node: SyntaxNode): ImageTarget | null {
   const parts = imageParts(state, node)
   const hide = linkHideRanges(state, node)
   if (!parts || !hide) return null
   const suffix = state.doc.sliceString(hide[1][0], hide[1][1])
   if (!suffix.startsWith('](') || !suffix.endsWith(')')) return null
-  return { from: hide[1][0] + 2, to: hide[1][1] - 1, alt: parts.alt, target: parts.target }
+  return imageTarget(parts, hide[1][0] + 2, hide[1][1] - 1, node.from, node.to)
+}
+
+/** Находит картинку в позиции `pos` и возвращает диапазон её пути. */
+export function imageAt(state: EditorState, pos: number): ImageTarget | null {
+  const sized = sizedImages(state, { from: 0, to: state.doc.length }).find(
+    item => pos >= item.from && pos <= item.to
+  )
+  if (sized) return sizedInfo(sized)
+
+  let node: SyntaxNode | null = syntaxTree(state).resolveInner(pos, 1)
+  while (node && node.name !== 'Image') node = node.parent
+  return node ? imageInfo(state, node) : null
+}
+
+/** Картинка по точному диапазону узла — для клика по DOM виджета. */
+export function imageAtRange(state: EditorState, from: number, to: number): ImageTarget | null {
+  const sized = sizedImageAt(state, from, to)
+  if (sized) return sized
+  const found: SyntaxNode[] = []
+  syntaxTree(state).iterate({
+    from,
+    to,
+    enter(node) {
+      if (node.name === 'Image' && node.from === from && node.to === to) {
+        found.push(node.node)
+      }
+    }
+  })
+  return found.length > 0 ? imageInfo(state, found[0]) : null
+}
+
+/** Транзакция для записи нового размера картинки ` =ШxВ` в Markdown. */
+export function imageSizeSpec(
+  state: EditorState,
+  info: ImageTarget,
+  width: number,
+  height: number
+): { changes: { from: number; to: number; insert: string }[]; selection: EditorSelection } | null {
+  if (!Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0) return null
+  const insert = `![${info.alt}](${imageDestination(info, { width, height })})`
+  if (insert === state.doc.sliceString(info.nodeFrom, info.nodeTo)) return null
+  return {
+    changes: [{ from: info.nodeFrom, to: info.nodeTo, insert }],
+    selection: EditorSelection.create([EditorSelection.cursor(info.nodeFrom + insert.length)])
+  }
+}
+
+/** Drag-состояние ресайза: картинка, стартовый размер и пропорция. */
+let resizeDrag: {
+  img: HTMLImageElement
+  info: ImageTarget
+  startX: number
+  startY: number
+  startW: number
+  startH: number
+  aspect: number
+  view: EditorView
+} | null = null
+
+function resizeMove(event: PointerEvent): void {
+  if (!resizeDrag) return
+  event.preventDefault()
+  const dx = event.clientX - resizeDrag.startX
+  const width = Math.max(24, resizeDrag.startW + dx)
+  const height = Math.max(24, width / resizeDrag.aspect)
+  resizeDrag.img.style.width = `${width}px`
+  resizeDrag.img.style.height = `${height}px`
+}
+
+function resizeEnd(event?: PointerEvent): void {
+  if (!resizeDrag) return
+  const drag = resizeDrag
+  resizeDrag = null
+  window.removeEventListener('pointermove', resizeMove)
+  window.removeEventListener('pointerup', resizeEnd)
+  window.removeEventListener('pointercancel', resizeEnd)
+  if (event?.type === 'pointercancel') return
+  const width = Number.parseFloat(drag.img.style.width) || drag.startW
+  const height = Number.parseFloat(drag.img.style.height) || drag.startH
+  const spec = imageSizeSpec(drag.view.state, drag.info, width, height)
+  if (spec) drag.view.dispatch({ ...spec, userEvent: 'input.image', scrollIntoView: true })
+}
+
+/** Перетаскивание уголка меняет размер картинки (FR-EDIT-10, ресайз). */
+export function imageResizeHandler() {
+  return EditorView.domEventHandlers({
+    pointerdown(event, view) {
+      const target = event.target
+      if (!(target instanceof HTMLElement) || !target.closest('.cm-image-resize')) return false
+      const wrap = target.closest<HTMLElement>('.cm-image')
+      const img = wrap?.querySelector<HTMLImageElement>('img.cm-image-picture')
+      if (!img || !wrap) return false
+      const from = Number(wrap.dataset.imageFrom)
+      const to = Number(wrap.dataset.imageTo)
+      if (!Number.isFinite(from) || !Number.isFinite(to)) return false
+      const info = imageAtRange(view.state, from, to)
+      if (!info) return false
+      event.preventDefault()
+      view.focus()
+
+      const rect = img.getBoundingClientRect()
+      const startW = info.width ?? (img.naturalWidth || rect.width || 120)
+      const startH = info.height ?? (img.naturalHeight || startW)
+      resizeDrag = {
+        img,
+        info,
+        startX: event.clientX,
+        startY: event.clientY,
+        startW,
+        startH,
+        aspect: startW / startH || 1,
+        view
+      }
+      window.addEventListener('pointermove', resizeMove)
+      window.addEventListener('pointerup', resizeEnd)
+      window.addEventListener('pointercancel', resizeEnd)
+      return true
+    }
+  })
 }
 
 /** Клик по отрендеренной картинке открывает диалог правки пути (FR-EDIT-10). */
@@ -382,10 +660,15 @@ export function imageClickHandler() {
     click(event, view) {
       if (event.ctrlKey || event.metaKey || event.button !== 0) return false
       const target = event.target
-      if (!(target instanceof HTMLElement) || !target.closest('.cm-image')) return false
-      const pos = view.posAtCoords({ x: event.clientX, y: event.clientY })
-      if (pos === null) return false
-      const info = imageAt(view.state, pos)
+      if (!(target instanceof HTMLElement)) return false
+      // Ручка ресайза обрабатывается pointerdown — не открываем диалог пути.
+      if (target.closest('.cm-image-resize')) return true
+      const wrap = target.closest<HTMLElement>('.cm-image')
+      if (!wrap) return false
+      const from = Number(wrap.dataset.imageFrom)
+      const to = Number(wrap.dataset.imageTo)
+      if (!Number.isFinite(from) || !Number.isFinite(to)) return false
+      const info = imageAtRange(view.state, from, to)
       if (!info) return false
       event.preventDefault()
       window.dispatchEvent(new CustomEvent<ImageTarget>('marktext:image', { detail: info }))

@@ -12,6 +12,7 @@ import { formatToolbar } from './toolbar'
 import {
   createLiveMarkdown,
   imageClickHandler,
+  imageResizeHandler,
   linkClickHandler,
   taskClickHandler,
   type DecorationMode
@@ -124,6 +125,7 @@ function baseExtensions(
     taskClickHandler(),
     linkClickHandler(),
     imageClickHandler(),
+    imageResizeHandler(),
     formatToolbar(),
     keymap.of([...defaultKeymap, ...historyKeymap])
   ]

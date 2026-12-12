@@ -9,7 +9,7 @@ import { applyFormat, formatSelection, insertLinkSelection, type InlineKind } fr
 import { setDocumentPath } from './images'
 import { LatencyMeter } from './latency'
 import { extractOutline } from './outline'
-import type { ImageTarget } from './wysiwyg'
+import { imageDestination, type ImageTarget } from './wysiwyg'
 import {
   columnAt,
   deleteColumn,
@@ -201,7 +201,7 @@ function boot(): void {
   const imageForm = document.getElementById('image-form') as HTMLFormElement | null
   const imageInput = document.getElementById('image-input') as HTMLInputElement | null
   const imagePick = document.getElementById('image-pick')
-  let imageTarget: { from: number; to: number } | null = null
+  let imageTarget: ImageTarget | null = null
   let nextId = 1
   let active: Tab | null = null
   const tabs: Tab[] = []
@@ -1139,7 +1139,7 @@ function boot(): void {
   }
 
   const openImageDialog = (info: ImageTarget): void => {
-    imageTarget = { from: info.from, to: info.to }
+    imageTarget = info
     if (imageInput) {
       imageInput.value = info.target
       imageInput.focus()
@@ -1160,9 +1160,12 @@ function boot(): void {
       showStatus('пустой путь картинки')
       return
     }
+    // Меняем только путь: подсказка и уже заданный размер остаются на месте.
+    const angle = imageTarget.angle || /\s/.test(value)
+    const insert = imageDestination({ ...imageTarget, target: value, angle })
     const view = editor.view
     view.dispatch({
-      changes: { from: imageTarget.from, to: imageTarget.to, insert: value },
+      changes: { from: imageTarget.from, to: imageTarget.to, insert },
       userEvent: 'input.image',
       scrollIntoView: true
     })
