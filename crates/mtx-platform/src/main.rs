@@ -1,12 +1,14 @@
 //! `marktext-rs` shell: tao window + wry WebView, assets served over `mtx://`.
 
 mod dialog;
+mod dnd;
 mod files;
 mod geometry;
 mod host;
 mod images;
 mod ipc_link;
 mod menu;
+mod navigation;
 mod protocol;
 mod session;
 mod single;
@@ -34,7 +36,7 @@ pub(crate) enum UserEvent {
 }
 use tao::platform::unix::WindowExtUnix;
 use tao::window::WindowBuilder;
-use wry::{PageLoadEvent, WebViewBuilder, WebViewBuilderExtUnix};
+use wry::{PageLoadEvent, WebViewBuilder, WebViewBuilderExtUnix, WebViewExtUnix};
 
 use host::Host;
 
@@ -173,6 +175,7 @@ fn main() -> wry::Result<()> {
 
     let ipc_host = Rc::clone(&host);
     let load_host = Rc::clone(&host);
+    let nav_host = Rc::clone(&host);
 
     let built = WebViewBuilder::new()
         .with_custom_protocol("mtx".to_owned(), protocol::handler)
@@ -180,6 +183,25 @@ fn main() -> wry::Result<()> {
             let uri = request.uri().to_string();
             let guard = roots_handler.lock().expect("roots");
             images::serve(&uri, &guard)
+        })
+        // Страницу приложения нельзя подменять: при переходе на `file://`
+        // интерфейс исчезал вместе с вкладками, а окно переставало закрываться.
+        .with_navigation_handler(move |url| match navigation::classify(&url) {
+            navigation::Navigation::Allow => true,
+            navigation::Navigation::OpenFile(path) => {
+                nav_host.open_paths(&[path], "nav");
+                false
+            }
+            navigation::Navigation::External(url) => {
+                if let Err(error) = files::open_url(&url) {
+                    eprintln!("[nav] {}: {}", error.code, error.message);
+                }
+                false
+            }
+            navigation::Navigation::Block => {
+                eprintln!("[nav] переход заблокирован: {url}");
+                false
+            }
         })
         .with_ipc_handler(move |request| ipc_link::on_message(request.body(), &ipc_host))
         .with_on_page_load_handler(move |event, url| {
@@ -190,6 +212,9 @@ fn main() -> wry::Result<()> {
             mark(label);
             eprintln!("[page] {label} {url}");
             if !finished {
+                // Новая страница ещё не прислала `app.ready`: приёмник прошлой
+                // исчез вместе с документом.
+                load_host.reset_document_ready();
                 return;
             }
             if let Some(snapshot) = &recovered {
@@ -198,23 +223,7 @@ fn main() -> wry::Result<()> {
             }
             // Событие открытия ставится в очередь до готовности интерфейса:
             // `app.ready` из UI доставит его, когда приёмник уже определён.
-            for path in &startup {
-                match files::read_text(path) {
-                    Ok(text) => {
-                        eprintln!(
-                            "[doc] открыт: {} ({} символов)",
-                            path.display(),
-                            text.chars().count()
-                        );
-                        load_host.push(&Event::document_opened(
-                            &path.display().to_string(),
-                            text,
-                            "startup",
-                        ));
-                    }
-                    Err(error) => eprintln!("[page] {}: {}", error.code, error.message),
-                }
-            }
+            load_host.open_paths(&startup, "startup");
             load_host.mark_document_ready();
         })
         .with_url(if bench {
@@ -249,6 +258,15 @@ fn main() -> wry::Result<()> {
 
     let built = built.build_gtk(container)?;
 
+    // §7.1: drop перехватывается до WebKit, иначе он загрузит файл вместо
+    // интерфейса редактора.
+    {
+        let drop_host = Rc::clone(&host);
+        dnd::connect(&built.webview(), move |paths| {
+            drop_host.open_paths(&paths, "drop");
+        });
+    }
+
     *slot.borrow_mut() = Some(built);
     mark("webview-built");
 
@@ -258,24 +276,7 @@ fn main() -> wry::Result<()> {
         match event {
             TaoEvent::UserEvent(UserEvent::Menu(id)) => host.dispatch(&id),
             TaoEvent::UserEvent(UserEvent::Open(paths)) => {
-                for path in paths {
-                    host.register_document(&path);
-                    match files::read_text(&path) {
-                        Ok(text) => {
-                            eprintln!(
-                                "[doc] открыт из второго запуска: {} ({} символов)",
-                                path.display(),
-                                text.chars().count()
-                            );
-                            host.push(&Event::document_opened(
-                                &path.display().to_string(),
-                                text,
-                                "second-instance",
-                            ));
-                        }
-                        Err(error) => eprintln!("[doc] {}: {}", error.code, error.message),
-                    }
-                }
+                host.open_paths(&paths, "second-instance");
             }
             TaoEvent::UserEvent(UserEvent::Quit) => {
                 geometry::save(&window);

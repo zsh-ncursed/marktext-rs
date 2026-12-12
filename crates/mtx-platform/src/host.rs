@@ -59,6 +59,33 @@ impl Host {
         }
     }
 
+    /// Открывает пути вкладками. Общий вход для drag&drop, второго запуска
+    /// и файлов из командной строки: у всех трёх одинаковые проверки и лог.
+    pub fn open_paths(&self, paths: &[PathBuf], reason: &str) {
+        for path in paths {
+            if !path.is_file() {
+                eprintln!("[doc] пропущен (не файл): {}", path.display());
+                continue;
+            }
+            self.register_document(path);
+            match files::read_text(path) {
+                Ok(text) => {
+                    eprintln!(
+                        "[doc] открыт: {} ({} символов)",
+                        path.display(),
+                        text.chars().count()
+                    );
+                    self.push(&Event::document_opened(
+                        &path.display().to_string(),
+                        text,
+                        reason,
+                    ));
+                }
+                Err(error) => eprintln!("[doc] {}: {}", error.code, error.message),
+            }
+        }
+    }
+
     /// Отправляет push-событие в интерфейс. Событие, отправленное до загрузки
     /// документа, ставится в очередь: скрипт в старом документе теряется вместе с ним.
     pub fn push(&self, event: &Event) -> bool {
@@ -89,6 +116,13 @@ impl Host {
     /// даже посреди загрузки документа кэш-источника.
     pub fn mark_document_ready(&self) {
         self.document_ready.set(true);
+    }
+
+    /// Страница начала загружаться заново: приёмник прошлого документа исчез
+    /// вместе с ним, поэтому до нового `app.ready` считать интерфейс готовым
+    /// нельзя — иначе окно будет ждать ответа от несуществующей страницы.
+    pub fn reset_document_ready(&self) {
+        self.document_ready.set(false);
     }
 
     /// Пробует доставить накопленные события. Недовезённое возвращается в очередь
@@ -215,13 +249,19 @@ impl Host {
     }
 
     /// Окно закрывают: даём интерфейсу проверить несохранённые вкладки.
-    /// `false` — страница ещё не готова, закрываться нужно сразу.
+    /// `false` — закрываться нужно сразу, не дожидаясь ответа интерфейса.
     pub fn request_close(&self) -> bool {
         if !self.document_ready.get() {
             return false;
         }
-        self.push(&Event::command_execute("app.closeRequested"));
-        true
+        // Недоставленные события означают, что приёмника в странице нет: ответа
+        // на `app.closeRequested` не будет, и окно осталось бы «живым», но
+        // незакрываемым (помогает только kill).
+        if !self.queue.borrow().is_empty() {
+            eprintln!("[ipc] приёмник недоступен, окно закрывается без интерфейса");
+            return false;
+        }
+        self.push(&Event::command_execute("app.closeRequested"))
     }
 
     /// Открывает файл, выбранный пользователем, и возвращает его содержимое.

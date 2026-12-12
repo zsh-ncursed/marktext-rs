@@ -121,7 +121,7 @@ pub fn arg_path(raw: &std::ffi::OsStr) -> PathBuf {
     PathBuf::from(percent_decode(rest))
 }
 
-fn percent_decode(text: &str) -> String {
+pub(crate) fn percent_decode(text: &str) -> String {
     let bytes = text.as_bytes();
     let mut out: Vec<u8> = Vec::with_capacity(bytes.len());
     let mut index = 0;
@@ -151,7 +151,7 @@ pub fn reveal(path: &Path) -> Result<(), FileError> {
 }
 
 /// Разрешённые схемы для внешнего открытия.
-fn url_scheme_allowed(url: &str) -> bool {
+pub(crate) fn url_scheme_allowed(url: &str) -> bool {
     url.starts_with("http://") || url.starts_with("https://") || url.starts_with("mailto:")
 }
 

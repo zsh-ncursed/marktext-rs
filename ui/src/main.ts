@@ -901,19 +901,25 @@ function boot(): void {
   }
 
   const requestCloseWindow = async (): Promise<void> => {
-    const dirty = tabs.filter(tab => tab.dirty)
-    if (dirty.length > 0) {
-      const choice = await askClose(
-        dirty.length === 1
-          ? `Вкладка «${displayName(dirty[0])}» изменена. Закрыть окно?`
-          : `Несохранённых вкладок: ${dirty.length}. Закрыть окно?`
-      )
-      if (choice === 'cancel') return
-      if (choice === 'save') {
-        for (const tab of dirty) {
-          if (!(await saveTab(tab))) return
+    try {
+      const dirty = tabs.filter(tab => tab.dirty)
+      if (dirty.length > 0) {
+        const choice = await askClose(
+          dirty.length === 1
+            ? `Вкладка «${displayName(dirty[0])}» изменена. Закрыть окно?`
+            : `Несохранённых вкладок: ${dirty.length}. Закрыть окно?`
+        )
+        if (choice === 'cancel') return
+        if (choice === 'save') {
+          for (const tab of dirty) {
+            if (!(await saveTab(tab))) return
+          }
         }
       }
+    } catch (error) {
+      // Спросить не удалось (нет моста, диалог не ответил): выходим всё равно,
+      // иначе окно остаётся живым, но незакрываемым.
+      log(`close: ${String(error)}`)
     }
     void send('app.quit')
   }
