@@ -25,11 +25,21 @@ fn image_filter() -> FileFilter {
     filter
 }
 
+fn html_filter() -> FileFilter {
+    let filter = FileFilter::new();
+    filter.set_name(Some("HTML"));
+    for pattern in ["*.html", "*.htm"] {
+        filter.add_pattern(pattern);
+    }
+    filter
+}
+
 fn dialog(
     parent: &Window,
     title: &str,
     action: FileChooserAction,
     accept: &str,
+    filter: FileFilter,
 ) -> FileChooserDialog {
     let dialog = FileChooserDialog::builder()
         .title(title)
@@ -41,13 +51,19 @@ fn dialog(
     dialog.add_button("Отмена", ResponseType::Cancel);
     dialog.add_button(accept, ResponseType::Accept);
     dialog.set_default_response(ResponseType::Accept);
-    dialog.add_filter(markdown_filter());
+    dialog.add_filter(filter);
     dialog
 }
 
 /// Открыть диалог выбора файла; `None` — пользователь отменил.
 pub fn pick_open(parent: &Window) -> Option<PathBuf> {
-    let dialog = dialog(parent, "Открыть файл", FileChooserAction::Open, "Открыть");
+    let dialog = dialog(
+        parent,
+        "Открыть файл",
+        FileChooserAction::Open,
+        "Открыть",
+        markdown_filter(),
+    );
     let response = dialog.run();
     let chosen = dialog.filename();
     dialog.close();
@@ -58,14 +74,15 @@ pub fn pick_open(parent: &Window) -> Option<PathBuf> {
     }
 }
 
-/// Открыть диалог сохранения; `suggested` — имя по умолчанию.
-pub fn pick_save(parent: &Window, suggested: Option<&str>) -> Option<PathBuf> {
-    let dialog = dialog(
-        parent,
-        "Сохранить файл",
-        FileChooserAction::Save,
-        "Сохранить",
-    );
+/// Общая часть диалогов сохранения: предлагаемое имя и подтверждение перезаписи.
+fn save_dialog(
+    parent: &Window,
+    title: &str,
+    accept: &str,
+    filter: FileFilter,
+    suggested: Option<&str>,
+) -> Option<PathBuf> {
+    let dialog = dialog(parent, title, FileChooserAction::Save, accept, filter);
     dialog.set_do_overwrite_confirmation(true);
     if let Some(name) = suggested {
         dialog.set_current_name(name);
@@ -78,6 +95,28 @@ pub fn pick_save(parent: &Window, suggested: Option<&str>) -> Option<PathBuf> {
     } else {
         None
     }
+}
+
+/// Открыть диалог сохранения; `suggested` — имя по умолчанию.
+pub fn pick_save(parent: &Window, suggested: Option<&str>) -> Option<PathBuf> {
+    save_dialog(
+        parent,
+        "Сохранить файл",
+        "Сохранить",
+        markdown_filter(),
+        suggested,
+    )
+}
+
+/// Диалог экспорта в HTML (§4.8): имя `note.html` и фильтр `*.html`.
+pub fn pick_save_html(parent: &Window, suggested: Option<&str>) -> Option<PathBuf> {
+    save_dialog(
+        parent,
+        "Экспорт в HTML",
+        "Экспортировать",
+        html_filter(),
+        suggested,
+    )
 }
 
 /// Диалог выбора картинки для вставки/замены пути (FR-EDIT-10).

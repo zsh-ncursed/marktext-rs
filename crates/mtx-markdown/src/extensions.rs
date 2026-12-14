@@ -5,14 +5,42 @@
 //! включаются расширения и сохраняется исходный текст для round-trip.
 
 use std::collections::HashMap;
+use std::sync::LazyLock;
 
+use comrak::plugins::syntect::SyntectAdapter;
 use comrak::{
     format_commonmark, format_html, nodes::NodeValue, parse_document as comrak_parse, Arena,
     Options,
 };
 use serde::{Deserialize, Serialize};
+use syntect::highlighting::ThemeSet;
+use syntect::html::{css_for_theme_with_class_style, ClassStyle};
 
 use crate::Profile;
+
+/// Один адаптер подсветки на процесс: наборы синтаксисов и тем грузятся
+/// заметное время, а нужны только при экспорте. `None` — классы вместо
+/// встроенных стилей, чтобы тему страницы задавал CSS.
+static HIGHLIGHTER: LazyLock<SyntectAdapter> = LazyLock::new(|| SyntectAdapter::new(None));
+
+/// Тема подсветки по оформлению страницы.
+fn highlight_theme(dark: bool) -> &'static str {
+    if dark {
+        "base16-ocean.dark"
+    } else {
+        "InspiredGitHub"
+    }
+}
+
+/// CSS классов подсветки для светлой или тёмной страницы (§4.8).
+/// Правила совпадают с тем, что пишет адаптер: `ClassStyle::Spaced`.
+pub fn highlight_css(dark: bool) -> String {
+    static THEMES: LazyLock<ThemeSet> = LazyLock::new(ThemeSet::load_defaults);
+    let Some(theme) = THEMES.themes.get(highlight_theme(dark)) else {
+        return String::new();
+    };
+    css_for_theme_with_class_style(theme, ClassStyle::Spaced).unwrap_or_default()
+}
 
 /// Языки огороженных блоков, которые Mark Text показывает как диаграммы.
 pub const DIAGRAM_LANGUAGES: [&str; 5] = ["mermaid", "flowchart", "plantuml", "vega", "vega-lite"];
@@ -100,6 +128,9 @@ pub struct ParseOptions {
     pub profile: Profile,
     pub extensions: Extensions,
     pub allow_raw_html: bool,
+    /// Подсветка код-блоков через `syntect` в HTML (§4.8). Включается только
+    /// экспортом: редактору и копированию в HTML классы подсветки не нужны.
+    pub highlight_code: bool,
 }
 
 impl Default for ParseOptions {
@@ -115,6 +146,7 @@ impl ParseOptions {
             profile: Profile::Gfm,
             extensions: Extensions::marktext(),
             allow_raw_html: false,
+            highlight_code: false,
         }
     }
 
@@ -124,6 +156,7 @@ impl ParseOptions {
             profile,
             extensions: Extensions::none(),
             allow_raw_html: false,
+            highlight_code: false,
         }
     }
 }
@@ -274,7 +307,14 @@ pub fn parse_document(markdown: &str, options: &ParseOptions) -> Document {
     let root = comrak_parse(&arena, &body, &comrak_options);
 
     let mut html = String::new();
-    format_html(root, &comrak_options, &mut html).expect("String всегда доступна для записи");
+    if options.highlight_code {
+        let mut plugins = comrak::options::Plugins::default();
+        plugins.render.codefence_syntax_highlighter = Some(&*HIGHLIGHTER);
+        comrak::format_html_with_plugins(root, &comrak_options, &mut html, &plugins)
+            .expect("String всегда доступна для записи");
+    } else {
+        format_html(root, &comrak_options, &mut html).expect("String всегда доступна для записи");
+    }
 
     let (headings, code_blocks) = collect_metadata(root, options.extensions.heading_anchors);
     let diagrams = code_blocks

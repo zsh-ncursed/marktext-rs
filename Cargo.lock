@@ -1542,6 +1542,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "mtx-export"
+version = "0.1.4"
+dependencies = [
+ "mtx-markdown",
+]
+
+[[package]]
 name = "mtx-ipc"
 version = "0.1.4"
 dependencies = [
@@ -1556,6 +1563,7 @@ dependencies = [
  "comrak",
  "serde",
  "serde_json",
+ "syntect",
 ]
 
 [[package]]
@@ -1564,6 +1572,7 @@ version = "0.1.4"
 dependencies = [
  "gtk",
  "mtx-assets",
+ "mtx-export",
  "mtx-ipc",
  "mtx-markdown",
  "muda",

@@ -7,6 +7,12 @@ license.workspace = true
 rust-version.workspace = true
 
 [dependencies]
-comrak = { version = "1.4", features = ["shortcodes"] }
+comrak = { version = "1.4", features = ["shortcodes", "syntect-fancy"] }
 serde = { workspace = true }
 serde_json = { workspace = true }
+# Та же версия и тот же набор возможностей, что тянет comrak: без onig и C-сборки.
+syntect = { version = "5", default-features = false, features = [
+    "default-themes",
+    "default-syntaxes",
+    "html",
+] }

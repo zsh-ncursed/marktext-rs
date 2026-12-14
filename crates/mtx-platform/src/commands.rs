@@ -64,6 +64,12 @@ pub const GROUPS: &[Group] = &[
             ),
             None,
             cmd(
+                "export.html",
+                "Экспорт в HTML…",
+                Some((CTRL_SHIFT, Code::KeyE)),
+            ),
+            None,
+            cmd(
                 "tabs.close",
                 "Закрыть вкладку",
                 Some((Modifiers::CONTROL, Code::KeyW)),
@@ -332,6 +338,24 @@ mod tests {
     #[test]
     fn palette_command_is_in_the_catalog() {
         assert!(ids().contains(&"view.commandPalette"));
+    }
+
+    #[test]
+    fn export_command_is_in_the_file_menu() {
+        let catalog = catalog();
+        let file = catalog["groups"]
+            .as_array()
+            .expect("группы")
+            .iter()
+            .find(|group| group["title"] == "Файл")
+            .expect("группа «Файл»");
+        let export = file["items"]
+            .as_array()
+            .expect("пункты")
+            .iter()
+            .find(|item| item["id"] == "export.html")
+            .expect("команда экспорта");
+        assert_eq!(export["shortcut"], "Ctrl+Shift+E");
     }
 
     #[test]

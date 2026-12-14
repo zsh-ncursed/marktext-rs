@@ -1,8 +1,8 @@
 //! Проверки расширений Mark Text поверх CommonMark/GFM (§4.1.3).
 
 use mtx_markdown::{
-    parse_document, to_commonmark_document, to_html_document, to_xml_document, Extensions,
-    ParseOptions, Profile,
+    highlight_css, parse_document, to_commonmark_document, to_html_document, to_xml_document,
+    Extensions, ParseOptions, Profile,
 };
 
 #[test]
@@ -127,4 +127,25 @@ fn extensions_are_configurable() {
     };
     let html = to_html_document(":smile:\n", &options);
     assert!(!html.contains("😄"), "{html}");
+}
+
+#[test]
+fn code_highlighting_is_opt_in() {
+    let source = "```rust\nfn main() {}\n```\n";
+    let plain = to_html_document(source, &ParseOptions::marktext());
+    assert!(!plain.contains("syntax-highlighting"), "{plain}");
+
+    let mut options = ParseOptions::marktext();
+    options.highlight_code = true;
+    let highlighted = to_html_document(source, &options);
+    assert!(highlighted.contains("syntax-highlighting"), "{highlighted}");
+    assert!(highlighted.contains("source rust"), "{highlighted}");
+}
+
+#[test]
+fn highlight_css_covers_both_themes() {
+    for dark in [false, true] {
+        let css = highlight_css(dark);
+        assert!(css.contains(".keyword"), "тёмная={dark}: {css}");
+    }
 }

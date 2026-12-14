@@ -679,6 +679,26 @@ function boot(): void {
     await saveTab(active)
   }
 
+  /**
+   * Экспорт в самостоятельный HTML (§4.8). Ядро разбирает текст, спрашивает
+   * путь и пишет страницу; тема берётся из текущего оформления окна.
+   */
+  const exportHtml = async (): Promise<void> => {
+    if (!active) return
+    const theme = document.documentElement.dataset.theme ?? 'auto'
+    const reply = await send('export.html', {
+      text: active.state.doc.toString(),
+      source: active.path,
+      theme
+    })
+    if (reply.error) {
+      if (reply.error.code !== 'CANCELLED') showStatus(describe(reply))
+      return
+    }
+    const path = String(reply.ok?.path ?? '')
+    showStatus(`экспортировано: ${basename(path)}`)
+  }
+
   const focusExisting = (path: string): boolean => {
     const found = tabs.find(tab => tab.path === path)
     if (!found) return false
@@ -1220,6 +1240,7 @@ function boot(): void {
       case 'file.open': void openViaDialog(); break
       case 'file.save': void saveActive(false); break
       case 'file.saveAs': void saveActive(true); break
+      case 'export.html': void exportHtml(); break
       case 'app.closeRequested': void requestCloseWindow(); break
       case 'app.quit': void requestCloseWindow(); break
       case 'edit.undo': undo(editor.view); editor.view.focus(); break

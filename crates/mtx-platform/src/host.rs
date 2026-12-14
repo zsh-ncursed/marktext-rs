@@ -306,6 +306,23 @@ impl Host {
         }
     }
 
+    /// Экспорт в самостоятельный HTML (§4.8): страницу собирает `mtx-export`,
+    /// ядро только спрашивает путь и пишет файл.
+    fn export_html(&self, text: &str, source: Option<&str>, theme: Option<&str>) -> Reply {
+        let page = mtx_export::export(text, source, mtx_export::Theme::from_preference(theme));
+        let suggested = mtx_export::html_file_name(source);
+        let Some(path) = dialog::pick_save_html(self.window.upcast_ref(), Some(&suggested)) else {
+            return Reply::err(0, "CANCELLED", "диалог закрыт без выбора");
+        };
+        match files::write_atomic(&path, &page) {
+            Ok(()) => {
+                eprintln!("[export] {}", path.display());
+                Reply::ok(0, json!({ "path": path.display().to_string() }))
+            }
+            Err(error) => Reply::err(0, error.code, error.message),
+        }
+    }
+
     /// Один разобранный запрос → один ответ. `id` подставляется здесь же.
     pub fn handle(&self, command: Command) -> Reply {
         let id = command.id;
@@ -408,6 +425,11 @@ impl Host {
                     mtx_markdown::to_html_document(&text, &mtx_markdown::ParseOptions::marktext());
                 Reply::ok(id, json!({ "html": html }))
             }
+            Kind::ExportHtml {
+                text,
+                source,
+                theme,
+            } => self.export_html(&text, source.as_deref(), theme.as_deref()),
             Kind::SessionSave { payload } => match crate::session::save(&payload) {
                 Ok(()) => Reply::ok(id, json!({})),
                 Err(reply) => reply,

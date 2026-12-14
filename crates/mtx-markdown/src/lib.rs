@@ -8,8 +8,8 @@ pub mod conformance;
 pub mod extensions;
 
 pub use extensions::{
-    parse_document, to_commonmark_document, to_html_document, to_xml_document, CodeBlock, Document,
-    Extensions, FrontMatter, Heading, ParseOptions, DIAGRAM_LANGUAGES,
+    highlight_css, parse_document, to_commonmark_document, to_html_document, to_xml_document,
+    CodeBlock, Document, Extensions, FrontMatter, Heading, ParseOptions, DIAGRAM_LANGUAGES,
 };
 
 use comrak::{format_commonmark, parse_document as comrak_parse, Arena, Options};

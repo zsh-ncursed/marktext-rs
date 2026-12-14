@@ -194,6 +194,14 @@ pub enum Kind {
     CommandRun {
         id: String,
     },
+    /// Экспорт документа в самостоятельный HTML (§4.8): ядро разбирает текст,
+    /// спрашивает путь и пишет страницу. `source` — путь к `.md` для имени
+    /// по умолчанию, `theme` — `auto`/`light`/`dark`.
+    ExportHtml {
+        text: String,
+        source: Option<String>,
+        theme: Option<String>,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -213,6 +221,11 @@ fn text(params: &Value, key: &str) -> Result<String, Reply> {
         .and_then(Value::as_str)
         .map(str::to_owned)
         .ok_or_else(|| Reply::err(0, "BAD_PARAMS", format!("missing string param: {key}")))
+}
+
+/// Необязательная строка: `null`, отсутствие ключа и не-строка дают `None`.
+fn optional_text(params: &Value, key: &str) -> Option<String> {
+    params.get(key).and_then(Value::as_str).map(str::to_owned)
 }
 
 /// Parses one envelope. A malformed message becomes `Parsed::Rejected`, never a panic.
@@ -347,6 +360,17 @@ pub fn parse(raw: &str) -> Parsed {
         "commands.catalog" => Kind::CommandsCatalog,
         "command.run" => match text(&request.params, "id") {
             Ok(id) => Kind::CommandRun { id },
+            Err(mut reply) => {
+                reply.id = id;
+                return Parsed::Rejected(reply);
+            }
+        },
+        "export.html" => match text(&request.params, "text") {
+            Ok(text) => Kind::ExportHtml {
+                text,
+                source: optional_text(&request.params, "source"),
+                theme: optional_text(&request.params, "theme"),
+            },
             Err(mut reply) => {
                 reply.id = id;
                 return Parsed::Rejected(reply);
@@ -607,6 +631,44 @@ mod tests {
             panic!("ожидался отказ");
         };
         assert_eq!(reply.id, 8);
+        assert_eq!(reply.error.unwrap().code, "BAD_PARAMS");
+    }
+
+    #[test]
+    fn export_html_carries_source_and_theme() {
+        // `r##` нужен из-за `"#` внутри текста документа.
+        let command = command(
+            r##"{"id":9,"method":"export.html","params":{"text":"# a\n","source":"/tmp/a.md","theme":"dark"}}"##,
+        );
+        assert_eq!(
+            command.kind,
+            Kind::ExportHtml {
+                text: "# a\n".into(),
+                source: Some("/tmp/a.md".into()),
+                theme: Some("dark".into()),
+            }
+        );
+    }
+
+    #[test]
+    fn export_html_without_optional_params() {
+        let command = command(r#"{"id":10,"method":"export.html","params":{"text":"x"}}"#);
+        assert_eq!(
+            command.kind,
+            Kind::ExportHtml {
+                text: "x".into(),
+                source: None,
+                theme: None,
+            }
+        );
+    }
+
+    #[test]
+    fn export_html_requires_text() {
+        let Parsed::Rejected(reply) = parse(r#"{"id":11,"method":"export.html"}"#) else {
+            panic!("ожидался отказ");
+        };
+        assert_eq!(reply.id, 11);
         assert_eq!(reply.error.unwrap().code, "BAD_PARAMS");
     }
 }
