@@ -11,6 +11,10 @@ pub struct Prefs {
     pub theme: Option<String>,
     pub tabs: Option<bool>,
     pub outline: Option<bool>,
+    /// Корень открытого проекта: дерево восстанавливается при следующем запуске.
+    pub project: Option<String>,
+    /// Видимость боковой панели.
+    pub sidebar: Option<bool>,
 }
 
 impl Prefs {
@@ -26,15 +30,30 @@ impl Prefs {
             .map(str::to_owned);
         let tabs = value.get("tabs").and_then(Value::as_bool);
         let outline = value.get("outline").and_then(Value::as_bool);
+        let project = value
+            .get("project")
+            .and_then(Value::as_str)
+            .filter(|path| !path.is_empty())
+            .map(str::to_owned);
+        let sidebar = value.get("sidebar").and_then(Value::as_bool);
         Self {
             theme,
             tabs,
             outline,
+            project,
+            sidebar,
         }
     }
 
     pub fn to_json(&self) -> String {
-        json!({ "theme": self.theme, "tabs": self.tabs, "outline": self.outline }).to_string()
+        json!({
+            "theme": self.theme,
+            "tabs": self.tabs,
+            "outline": self.outline,
+            "project": self.project,
+            "sidebar": self.sidebar,
+        })
+        .to_string()
     }
 }
 
@@ -70,6 +89,8 @@ mod tests {
             theme: Some("dark".into()),
             tabs: Some(false),
             outline: Some(true),
+            project: Some("/tmp/project".into()),
+            sidebar: Some(true),
         };
         assert_eq!(Prefs::parse(&prefs.to_json()), prefs);
     }
@@ -80,5 +101,11 @@ mod tests {
         assert_eq!(Prefs::parse("{"), Prefs::default());
         assert_eq!(Prefs::parse(r#"{"tabs":true}"#).tabs, Some(true));
         assert_eq!(Prefs::parse(r#"{"outline":false}"#).outline, Some(false));
+        // Пустой корень проекта — это «проект не открыт», а не пустая строка.
+        assert_eq!(Prefs::parse(r#"{"project":""}"#).project, None);
+        assert_eq!(
+            Prefs::parse(r#"{"project":"/tmp/p","sidebar":false}"#).project,
+            Some("/tmp/p".into())
+        );
     }
 }

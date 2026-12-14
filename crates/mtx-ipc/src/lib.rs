@@ -106,6 +106,50 @@ impl Event {
             payload: json!({ "id": id }),
         }
     }
+
+    /// Порция результатов поиска по проекту: файл и его совпадения.
+    pub fn search_results(files: &[crate::FileHits]) -> Self {
+        Self {
+            event: "search.results",
+            payload: json!({ "files": files }),
+        }
+    }
+
+    /// Обход завершён: счётчики для строки прогресса.
+    pub fn search_done(summary: crate::SearchSummary) -> Self {
+        Self {
+            event: "search.done",
+            payload: json!({
+                "scanned": summary.scanned,
+                "matched": summary.matched,
+                "hits": summary.hits,
+                "cancelled": summary.cancelled,
+            }),
+        }
+    }
+}
+
+/// Совпадения в одном файле (сериализуются в событие `search.results`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct FileHits {
+    pub path: String,
+    pub hits: Vec<Hit>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Hit {
+    pub line: u32,
+    pub column: u32,
+    pub text: String,
+}
+
+/// Итог поиска для строки состояния.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct SearchSummary {
+    pub scanned: u64,
+    pub matched: u64,
+    pub hits: u64,
+    pub cancelled: bool,
 }
 
 /// A parsed, executable request.
@@ -128,6 +172,11 @@ pub enum Kind {
     AppPing,
     /// Show the open dialog and read the chosen file.
     DocOpen,
+    /// Прочитать документ по известному пути: дерево проекта и quick open
+    /// открывают файл без диалога.
+    DocOpenPath {
+        path: String,
+    },
     /// Show the save dialog, then write.
     DocSaveAs {
         text: String,
@@ -165,11 +214,14 @@ pub enum Kind {
     },
     /// Прочитать сохранённые предпочтения интерфейса.
     UiPrefsGet,
-    /// Сохранить тему и/или видимость строки вкладок и outline-панели.
+    /// Сохранить тему, видимость строки вкладок и outline-панели, корень проекта.
     UiPrefsSet {
         theme: Option<String>,
         tabs: Option<bool>,
         outline: Option<bool>,
+        /// Пустая строка закрывает проект.
+        project: Option<String>,
+        sidebar: Option<bool>,
     },
     /// Диагностическая строка интерфейса в журнал ядра (`MTX_TRACE=1`).
     UiLog {
@@ -202,6 +254,33 @@ pub enum Kind {
         source: Option<String>,
         theme: Option<String>,
     },
+    /// Диалог выбора папки проекта (§4.6); возвращает корень и его содержимое.
+    ProjectOpen,
+    /// Содержимое одного каталога проекта — дерево грузится по уровням.
+    ProjectTree {
+        root: String,
+        path: String,
+        show_hidden: bool,
+    },
+    /// Плоский список файлов для quick open (FR-SEARCH-3).
+    ProjectFiles {
+        root: String,
+        limit: usize,
+    },
+    /// Поиск по папке (FR-SEARCH-2). Идёт в фоновой нити, результат — событиями.
+    SearchStart {
+        root: String,
+        text: String,
+        case_sensitive: bool,
+        whole_word: bool,
+        include_hidden: bool,
+        respect_ignore: bool,
+        follow_symlinks: bool,
+        max_file_size: u64,
+        exclusions: Vec<String>,
+    },
+    /// Остановить текущий поиск.
+    SearchCancel,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -226,6 +305,31 @@ fn text(params: &Value, key: &str) -> Result<String, Reply> {
 /// Необязательная строка: `null`, отсутствие ключа и не-строка дают `None`.
 fn optional_text(params: &Value, key: &str) -> Option<String> {
     params.get(key).and_then(Value::as_str).map(str::to_owned)
+}
+
+/// Флаг со значением по умолчанию: отсутствие ключа не ошибка.
+fn flag(params: &Value, key: &str, default: bool) -> bool {
+    params.get(key).and_then(Value::as_bool).unwrap_or(default)
+}
+
+/// Число со значением по умолчанию.
+fn number_or(params: &Value, key: &str, default: u64) -> u64 {
+    params.get(key).and_then(Value::as_u64).unwrap_or(default)
+}
+
+/// Список строк: не-строки и мусор отбрасываются.
+fn strings(params: &Value, key: &str) -> Vec<String> {
+    params
+        .get(key)
+        .and_then(Value::as_array)
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(Value::as_str)
+                .map(str::to_owned)
+                .collect()
+        })
+        .unwrap_or_default()
 }
 
 /// Parses one envelope. A malformed message becomes `Parsed::Rejected`, never a panic.
@@ -292,6 +396,8 @@ pub fn parse(raw: &str) -> Parsed {
                 .map(str::to_owned),
             tabs: request.params.get("tabs").and_then(Value::as_bool),
             outline: request.params.get("outline").and_then(Value::as_bool),
+            project: optional_text(&request.params, "project"),
+            sidebar: request.params.get("sidebar").and_then(Value::as_bool),
         },
         "ui.log" => match text(&request.params, "message") {
             Ok(message) => Kind::UiLog { message },
@@ -308,6 +414,13 @@ pub fn parse(raw: &str) -> Parsed {
             }
         },
         "doc.open" => Kind::DocOpen,
+        "doc.openPath" => match text(&request.params, "path") {
+            Ok(path) => Kind::DocOpenPath { path },
+            Err(mut reply) => {
+                reply.id = id;
+                return Parsed::Rejected(reply);
+            }
+        },
         "doc.saveAs" => match text(&request.params, "text") {
             Ok(text) => Kind::DocSaveAs { text },
             Err(mut reply) => {
@@ -376,6 +489,55 @@ pub fn parse(raw: &str) -> Parsed {
                 return Parsed::Rejected(reply);
             }
         },
+        "project.open" => Kind::ProjectOpen,
+        "project.tree" => match text(&request.params, "root") {
+            Ok(root) => Kind::ProjectTree {
+                root,
+                path: optional_text(&request.params, "path").unwrap_or_default(),
+                show_hidden: flag(&request.params, "showHidden", false),
+            },
+            Err(mut reply) => {
+                reply.id = id;
+                return Parsed::Rejected(reply);
+            }
+        },
+        "project.files" => match text(&request.params, "root") {
+            Ok(root) => Kind::ProjectFiles {
+                root,
+                limit: number_or(&request.params, "limit", 2000) as usize,
+            },
+            Err(mut reply) => {
+                reply.id = id;
+                return Parsed::Rejected(reply);
+            }
+        },
+        "search.start" => {
+            let root = match text(&request.params, "root") {
+                Ok(root) => root,
+                Err(mut reply) => {
+                    reply.id = id;
+                    return Parsed::Rejected(reply);
+                }
+            };
+            match text(&request.params, "text") {
+                Ok(text) => Kind::SearchStart {
+                    root,
+                    text,
+                    case_sensitive: flag(&request.params, "caseSensitive", false),
+                    whole_word: flag(&request.params, "wholeWord", false),
+                    include_hidden: flag(&request.params, "includeHidden", false),
+                    respect_ignore: flag(&request.params, "respectIgnore", true),
+                    follow_symlinks: flag(&request.params, "followSymlinks", false),
+                    max_file_size: number_or(&request.params, "maxFileSize", 2 * 1024 * 1024),
+                    exclusions: strings(&request.params, "exclusions"),
+                },
+                Err(mut reply) => {
+                    reply.id = id;
+                    return Parsed::Rejected(reply);
+                }
+            }
+        }
+        "search.cancel" => Kind::SearchCancel,
         "bench.report" => Kind::BenchReport {
             payload: request.params.clone(),
         },
@@ -432,7 +594,9 @@ mod tests {
             Kind::UiPrefsSet {
                 theme: Some("dark".into()),
                 tabs: Some(false),
-                outline: Some(true)
+                outline: Some(true),
+                project: None,
+                sidebar: None,
             }
         );
         let Parsed::Command(command) = parse(r#"{"id":4,"method":"ui.prefs.get"}"#) else {
@@ -670,5 +834,104 @@ mod tests {
         };
         assert_eq!(reply.id, 11);
         assert_eq!(reply.error.unwrap().code, "BAD_PARAMS");
+    }
+
+    #[test]
+    fn doc_open_path_is_parsed() {
+        let command = command(r#"{"id":17,"method":"doc.openPath","params":{"path":"/tmp/a.md"}}"#);
+        assert_eq!(
+            command.kind,
+            Kind::DocOpenPath {
+                path: "/tmp/a.md".into()
+            }
+        );
+    }
+
+    #[test]
+    fn project_tree_and_files_are_parsed() {
+        let tree = command(
+            r#"{"id":12,"method":"project.tree","params":{"root":"/tmp/p","path":"sub","showHidden":true}}"#,
+        );
+        assert_eq!(
+            tree.kind,
+            Kind::ProjectTree {
+                root: "/tmp/p".into(),
+                path: "sub".into(),
+                show_hidden: true,
+            }
+        );
+        // Пустой `path` — сам корень проекта.
+        let root = command(r#"{"id":13,"method":"project.tree","params":{"root":"/tmp/p"}}"#);
+        assert_eq!(
+            root.kind,
+            Kind::ProjectTree {
+                root: "/tmp/p".into(),
+                path: String::new(),
+                show_hidden: false,
+            }
+        );
+        let files = command(r#"{"id":14,"method":"project.files","params":{"root":"/tmp/p"}}"#);
+        assert_eq!(
+            files.kind,
+            Kind::ProjectFiles {
+                root: "/tmp/p".into(),
+                limit: 2000,
+            }
+        );
+    }
+
+    #[test]
+    fn search_start_fills_defaults() {
+        let search = command(
+            r#"{"id":15,"method":"search.start","params":{"root":"/tmp/p","text":"иголка","wholeWord":true,"exclusions":["vendor/**",3]}}"#,
+        );
+        assert_eq!(
+            search.kind,
+            Kind::SearchStart {
+                root: "/tmp/p".into(),
+                text: "иголка".into(),
+                case_sensitive: false,
+                whole_word: true,
+                include_hidden: false,
+                respect_ignore: true,
+                follow_symlinks: false,
+                max_file_size: 2 * 1024 * 1024,
+                exclusions: vec!["vendor/**".into()],
+            }
+        );
+        assert_eq!(
+            command(r#"{"id":16,"method":"search.cancel"}"#).kind,
+            Kind::SearchCancel
+        );
+    }
+
+    #[test]
+    fn search_results_event_carries_hits() {
+        let event = Event::search_results(&[FileHits {
+            path: "note.md".into(),
+            hits: vec![Hit {
+                line: 3,
+                column: 5,
+                text: "иголка".into(),
+            }],
+        }]);
+        assert_eq!(event.event, "search.results");
+        assert_eq!(event.payload["files"][0]["path"], "note.md");
+        assert_eq!(event.payload["files"][0]["hits"][0]["line"], 3);
+        assert_eq!(event.payload["files"][0]["hits"][0]["column"], 5);
+    }
+
+    #[test]
+    fn search_done_event_reports_summary() {
+        let event = Event::search_done(SearchSummary {
+            scanned: 10,
+            matched: 2,
+            hits: 3,
+            cancelled: true,
+        });
+        assert_eq!(event.event, "search.done");
+        assert_eq!(event.payload["scanned"], 10);
+        assert_eq!(event.payload["hits"], 3);
+        assert_eq!(event.payload["cancelled"], true);
     }
 }

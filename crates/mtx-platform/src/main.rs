@@ -33,6 +33,8 @@ pub(crate) enum UserEvent {
     Menu(String),
     /// Пути, переданные вторым запуском работающему экземпляру.
     Open(Vec<PathBuf>),
+    /// Событие из фоновой нити (поиск по папке): доставляется в WebView.
+    Push(Event),
     Quit,
 }
 use tao::platform::unix::WindowExtUnix;
@@ -278,6 +280,9 @@ fn main() -> wry::Result<()> {
             TaoEvent::UserEvent(UserEvent::Menu(id)) => host.dispatch(&id),
             TaoEvent::UserEvent(UserEvent::Open(paths)) => {
                 host.open_paths(&paths, "second-instance");
+            }
+            TaoEvent::UserEvent(UserEvent::Push(event)) => {
+                host.push(&event);
             }
             TaoEvent::UserEvent(UserEvent::Quit) => {
                 geometry::save(&window);

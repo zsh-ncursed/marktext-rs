@@ -1575,11 +1575,16 @@ dependencies = [
  "mtx-export",
  "mtx-ipc",
  "mtx-markdown",
+ "mtx-search",
  "muda",
  "serde_json",
  "tao",
  "wry",
 ]
+
+[[package]]
+name = "mtx-search"
+version = "0.1.4"
 
 [[package]]
 name = "muda"

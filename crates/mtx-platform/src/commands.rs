@@ -51,6 +51,16 @@ pub const GROUPS: &[Group] = &[
                 "Открыть…",
                 Some((Modifiers::CONTROL, Code::KeyO)),
             ),
+            cmd(
+                "project.open",
+                "Открыть папку…",
+                Some((CTRL_SHIFT, Code::KeyO)),
+            ),
+            cmd(
+                "file.quickOpen",
+                "Быстрое открытие файла…",
+                Some((Modifiers::CONTROL, Code::KeyP)),
+            ),
             None,
             cmd(
                 "file.save",
@@ -214,7 +224,17 @@ pub const GROUPS: &[Group] = &[
                 "Команда-палитра",
                 Some((CTRL_SHIFT, Code::KeyP)),
             ),
+            cmd(
+                "search.project",
+                "Поиск по проекту",
+                Some((CTRL_SHIFT, Code::KeyF)),
+            ),
             None,
+            cmd(
+                "view.sidebar",
+                "Боковая панель",
+                Some((CTRL_SHIFT, Code::KeyB)),
+            ),
             cmd(
                 "view.source",
                 "Режим исходника",

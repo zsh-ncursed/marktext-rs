@@ -119,6 +119,28 @@ pub fn pick_save_html(parent: &Window, suggested: Option<&str>) -> Option<PathBu
     )
 }
 
+/// Диалог выбора папки проекта (§4.6); `None` — пользователь отменил.
+pub fn pick_folder(parent: &Window) -> Option<PathBuf> {
+    let dialog = FileChooserDialog::builder()
+        .title("Открыть папку")
+        .action(FileChooserAction::SelectFolder)
+        .modal(true)
+        .build();
+    dialog.set_transient_for(Some(parent));
+    dialog.set_destroy_with_parent(true);
+    dialog.add_button("Отмена", ResponseType::Cancel);
+    dialog.add_button("Открыть", ResponseType::Accept);
+    dialog.set_default_response(ResponseType::Accept);
+    let response = dialog.run();
+    let chosen = dialog.filename();
+    dialog.close();
+    if response == ResponseType::Accept {
+        chosen
+    } else {
+        None
+    }
+}
+
 /// Диалог выбора картинки для вставки/замены пути (FR-EDIT-10).
 pub fn pick_image(parent: &Window) -> Option<PathBuf> {
     let dialog = FileChooserDialog::builder()

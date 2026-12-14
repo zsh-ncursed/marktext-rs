@@ -14,6 +14,7 @@ mtx-assets = { path = "../mtx-assets" }
 mtx-export = { path = "../mtx-export" }
 mtx-ipc = { path = "../mtx-ipc" }
 mtx-markdown = { path = "../mtx-markdown" }
+mtx-search = { path = "../mtx-search" }
 serde_json.workspace = true
 tao = "0.38"
 wry = "0.58"

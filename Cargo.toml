@@ -6,6 +6,7 @@ members = [
     "crates/mtx-ipc",
     "crates/mtx-markdown",
     "crates/mtx-platform",
+    "crates/mtx-search",
 ]
 
 [workspace.package]

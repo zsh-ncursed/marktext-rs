@@ -3,6 +3,7 @@
 use std::cell::{Cell, RefCell};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use gtk::prelude::*;
@@ -10,7 +11,7 @@ use tao::event_loop::EventLoopProxy;
 
 use crate::UserEvent;
 use mtx_ipc::{Command, Event, Kind, Reply};
-use serde_json::json;
+use serde_json::{json, Value};
 use wry::WebView;
 
 use crate::{dialog, files, images, mark};
@@ -28,6 +29,10 @@ pub struct Host {
     /// Каталоги открытых документов: по ним `mtxfile://` решает, что можно отдать.
     /// `Arc<Mutex<_>>` нужен, чтобы тот же набор разделил handler кастомной схемы.
     roots: Arc<Mutex<images::Roots>>,
+    /// Корень открытого проекта: `project.tree` не выпускает запросы за него.
+    project: RefCell<Option<PathBuf>>,
+    /// Флаг отмены текущего поиска по папке.
+    search_cancel: RefCell<Option<Arc<AtomicBool>>>,
 }
 
 impl Host {
@@ -49,6 +54,8 @@ impl Host {
             queue: RefCell::new(Vec::new()),
             proxy,
             roots,
+            project: RefCell::new(None),
+            search_cancel: RefCell::new(None),
         }
     }
 
@@ -280,11 +287,16 @@ impl Host {
         let Some(path) = dialog::pick_open(self.window.upcast_ref()) else {
             return Reply::err(0, "CANCELLED", "диалог закрыт без выбора");
         };
-        match files::read_text(&path) {
+        self.read_document(&path)
+    }
+
+    /// Читает документ по пути: общий путь для диалога, дерева и quick open.
+    fn read_document(&self, path: &Path) -> Reply {
+        match files::read_text(path) {
             Ok(text) => {
                 mark("doc-opened");
-                self.register_document(&path);
-                self.set_title_from(&path);
+                self.register_document(path);
+                self.set_title_from(path);
                 Reply::ok(
                     0,
                     json!({ "path": path.display().to_string(), "text": text }),
@@ -323,6 +335,85 @@ impl Host {
         }
     }
 
+    /// Записи одного каталога в виде, который рисует дерево интерфейса.
+    fn entries(root: &Path, rel: &str, show_hidden: bool) -> Result<Value, Reply> {
+        let options = mtx_search::TreeOptions { show_hidden };
+        let entries = mtx_search::list_dir(root, rel, &options).map_err(|error| {
+            Reply::err(0, "TREE", format!("{}: {error}", root.join(rel).display()))
+        })?;
+        let items: Vec<Value> = entries
+            .iter()
+            .map(|entry| {
+                json!({
+                    "name": entry.name,
+                    "path": entry.path,
+                    "dir": entry.is_dir,
+                })
+            })
+            .collect();
+        Ok(json!({ "entries": items }))
+    }
+
+    /// Диалог выбора папки проекта (§4.6): корень и его первый уровень.
+    fn project_open(&self) -> Reply {
+        let Some(root) = dialog::pick_folder(self.window.upcast_ref()) else {
+            return Reply::err(0, "CANCELLED", "диалог закрыт без выбора");
+        };
+        *self.project.borrow_mut() = Some(root.clone());
+        let mut payload = match Self::entries(&root, "", false) {
+            Ok(payload) => payload,
+            Err(reply) => return reply,
+        };
+        payload["root"] = json!(root.display().to_string());
+        Reply::ok(0, payload)
+    }
+
+    /// Содержимое одного каталога: дерево раскрывается по уровням.
+    fn project_tree(&self, root: &str, rel: &str, show_hidden: bool) -> Reply {
+        let root = PathBuf::from(root);
+        if !root.is_dir() {
+            return Reply::err(0, "PROJECT", format!("не каталог: {}", root.display()));
+        }
+        *self.project.borrow_mut() = Some(root.clone());
+        match Self::entries(&root, rel, show_hidden) {
+            Ok(payload) => Reply::ok(0, payload),
+            Err(reply) => reply,
+        }
+    }
+
+    /// Плоский список файлов для quick open (FR-SEARCH-3).
+    fn project_files(&self, root: &str, limit: usize) -> Reply {
+        let root = PathBuf::from(root);
+        if !root.is_dir() {
+            return Reply::err(0, "PROJECT", format!("не каталог: {}", root.display()));
+        }
+        let limit = limit.clamp(1, 20_000);
+        let files = mtx_search::collect_files(&root, &mtx_search::SearchOptions::default(), limit);
+        Reply::ok(0, json!({ "files": files }))
+    }
+
+    /// Запускает поиск в фоновой нити: обход большого проекта не должен
+    /// останавливать интерфейс. Результаты приходят событиями.
+    fn start_search(
+        &self,
+        root: PathBuf,
+        query: mtx_search::SearchQuery,
+        options: mtx_search::SearchOptions,
+    ) -> Reply {
+        if !root.is_dir() {
+            return Reply::err(0, "PROJECT", format!("не каталог: {}", root.display()));
+        }
+        // Предыдущий обход останавливаем: одновременно нужен только один.
+        if let Some(flag) = self.search_cancel.borrow().as_ref() {
+            flag.store(true, Ordering::Relaxed);
+        }
+        let cancel = Arc::new(AtomicBool::new(false));
+        *self.search_cancel.borrow_mut() = Some(Arc::clone(&cancel));
+        let proxy = self.proxy.clone();
+        std::thread::spawn(move || run_search(proxy, root, query, options, cancel));
+        Reply::ok(0, json!({ "started": true }))
+    }
+
     /// Один разобранный запрос → один ответ. `id` подставляется здесь же.
     pub fn handle(&self, command: Command) -> Reply {
         let id = command.id;
@@ -344,6 +435,7 @@ impl Host {
                 json!({ "pong": true, "version": env!("CARGO_PKG_VERSION") }),
             ),
             Kind::DocOpen => self.open(),
+            Kind::DocOpenPath { path } => self.read_document(Path::new(&path)),
             Kind::DocSaveAs { text } => {
                 let suggested = self.window.title();
                 let name = suggested
@@ -393,13 +485,21 @@ impl Host {
                 let prefs = self.prefs.borrow();
                 Reply::ok(
                     id,
-                    json!({ "theme": prefs.theme, "tabs": prefs.tabs, "outline": prefs.outline }),
+                    json!({
+                        "theme": prefs.theme,
+                        "tabs": prefs.tabs,
+                        "outline": prefs.outline,
+                        "project": prefs.project,
+                        "sidebar": prefs.sidebar,
+                    }),
                 )
             }
             Kind::UiPrefsSet {
                 theme,
                 tabs,
                 outline,
+                project,
+                sidebar,
             } => {
                 let mut prefs = self.prefs.borrow_mut();
                 if theme.is_some() {
@@ -410,6 +510,13 @@ impl Host {
                 }
                 if outline.is_some() {
                     prefs.outline = outline;
+                }
+                if let Some(project) = project {
+                    // Пустая строка — проект закрыт.
+                    prefs.project = (!project.is_empty()).then_some(project);
+                }
+                if sidebar.is_some() {
+                    prefs.sidebar = sidebar;
                 }
                 crate::state::save(&prefs);
                 Reply::ok(id, json!({}))
@@ -430,6 +537,44 @@ impl Host {
                 source,
                 theme,
             } => self.export_html(&text, source.as_deref(), theme.as_deref()),
+            Kind::ProjectOpen => self.project_open(),
+            Kind::ProjectTree {
+                root,
+                path,
+                show_hidden,
+            } => self.project_tree(&root, &path, show_hidden),
+            Kind::ProjectFiles { root, limit } => self.project_files(&root, limit),
+            Kind::SearchStart {
+                root,
+                text,
+                case_sensitive,
+                whole_word,
+                include_hidden,
+                respect_ignore,
+                follow_symlinks,
+                max_file_size,
+                exclusions,
+            } => self.start_search(
+                PathBuf::from(root),
+                mtx_search::SearchQuery {
+                    text,
+                    case_sensitive,
+                    whole_word,
+                },
+                mtx_search::SearchOptions {
+                    max_file_size,
+                    include_hidden,
+                    respect_ignore,
+                    follow_symlinks,
+                    exclusions,
+                },
+            ),
+            Kind::SearchCancel => {
+                if let Some(flag) = self.search_cancel.borrow().as_ref() {
+                    flag.store(true, Ordering::Relaxed);
+                }
+                Reply::ok(id, json!({}))
+            }
             Kind::SessionSave { payload } => match crate::session::save(&payload) {
                 Ok(()) => Reply::ok(id, json!({})),
                 Err(reply) => reply,
@@ -457,4 +602,53 @@ impl Host {
         reply.id = id;
         reply
     }
+}
+
+/// Сколько файлов с совпадениями отдаём одним событием: реже дёргаем WebView.
+const SEARCH_BATCH_FILES: usize = 16;
+
+fn flush_search(proxy: &EventLoopProxy<UserEvent>, batch: &mut Vec<mtx_ipc::FileHits>) {
+    if batch.is_empty() {
+        return;
+    }
+    let _ = proxy.send_event(UserEvent::Push(Event::search_results(batch)));
+    batch.clear();
+}
+
+/// Тело фонового поиска: обход идёт в отдельной нити, наружу — только события.
+fn run_search(
+    proxy: EventLoopProxy<UserEvent>,
+    root: PathBuf,
+    query: mtx_search::SearchQuery,
+    options: mtx_search::SearchOptions,
+    cancel: Arc<AtomicBool>,
+) {
+    let mut batch: Vec<mtx_ipc::FileHits> = Vec::new();
+    let summary = mtx_search::search(&root, &query, &options, &cancel, |file| {
+        batch.push(mtx_ipc::FileHits {
+            path: file.path,
+            hits: file
+                .hits
+                .into_iter()
+                .map(|hit| mtx_ipc::Hit {
+                    line: hit.line,
+                    column: hit.column,
+                    text: hit.text,
+                })
+                .collect(),
+        });
+        if batch.len() >= SEARCH_BATCH_FILES {
+            flush_search(&proxy, &mut batch);
+        }
+        true
+    });
+    flush_search(&proxy, &mut batch);
+    let _ = proxy.send_event(UserEvent::Push(Event::search_done(
+        mtx_ipc::SearchSummary {
+            scanned: summary.scanned,
+            matched: summary.matched,
+            hits: summary.hits,
+            cancelled: summary.cancelled,
+        },
+    )));
 }

@@ -1,0 +1,10 @@
+[package]
+name = "mtx-search"
+description = "Дерево проекта, поиск по папке и quick open для marktext-rs"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish = false
+
+[dependencies]

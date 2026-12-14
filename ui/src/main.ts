@@ -11,6 +11,7 @@ import { setDocumentPath } from './images'
 import { LatencyMeter } from './latency'
 import { extractOutline } from './outline'
 import { flattenCatalog, moveSelection, rankItems, type PaletteItem } from './palette'
+import { baseName, dirName, parseFiles, rankFiles } from './quickopen'
 import {
   expandReplacement,
   findMatches,
@@ -19,6 +20,7 @@ import {
   type MatchRange,
   type SearchQuery
 } from './search'
+import { absolutePath, parseEntries, visibleRows, type TreeEntry } from './tree'
 import { imageDestination, type ImageTarget } from './wysiwyg'
 import {
   columnAt,
@@ -246,7 +248,7 @@ function boot(): void {
     void send('ui.log', { message })
   }
 
-  const basename = (value: string): string => value.split('/').pop() ?? value
+  const basename = baseName
   const displayName = (tab: Tab): string => tab.path ? basename(tab.path) : tab.name
 
   const showStatus = (note: string): void => {
@@ -262,7 +264,17 @@ function boot(): void {
     else document.documentElement.dataset.theme = theme
   }
 
-  const savePrefs = (patch: { theme?: string; tabs?: boolean; outline?: boolean }): void => {
+  interface PrefsPatch {
+    theme?: string
+    tabs?: boolean
+    outline?: boolean
+    sidebar?: boolean
+    /** Путь к папке проекта; пустая строка закрывает проект. */
+    project?: string
+    [key: string]: unknown
+  }
+
+  const savePrefs = (patch: PrefsPatch): void => {
     void send('ui.prefs.set', patch)
   }
 
@@ -374,6 +386,17 @@ function boot(): void {
     return button
   }
 
+  /** Ставит меню у точки вызова, не выпуская его за край окна. */
+  const placeMenu = (menu: HTMLElement, x: number, y: number): void => {
+    menu.hidden = false
+    const box = menu.getBoundingClientRect()
+    const left = Math.min(x, window.innerWidth - box.width - 6)
+    const top = Math.min(y, window.innerHeight - box.height - 6)
+    menu.style.left = `${Math.max(4, left)}px`
+    menu.style.top = `${Math.max(4, top)}px`
+    menu.querySelector<HTMLButtonElement>('button:not(:disabled)')?.focus()
+  }
+
   const openTabMenu = (tab: Tab, x: number, y: number): void => {
     if (!tabMenu) return
     tabMenu.replaceChildren()
@@ -402,13 +425,9 @@ function boot(): void {
       })
     )
     tabMenu.hidden = false
-    const box = tabMenu.getBoundingClientRect()
-    const left = Math.min(x, window.innerWidth - box.width - 6)
-    const top = Math.min(y, window.innerHeight - box.height - 6)
-    tabMenu.style.left = `${Math.max(4, left)}px`
-    tabMenu.style.top = `${Math.max(4, top)}px`
-    menuItems()[0]?.focus()
+    placeMenu(tabMenu, x, y)
   }
+
 
   const menuItems = (): HTMLButtonElement[] =>
     tabMenu ? [...tabMenu.querySelectorAll<HTMLButtonElement>('button:not(:disabled)')] : []
@@ -608,14 +627,14 @@ function boot(): void {
     showStatus('переименован')
   }
 
-  const copyPath = async (tab: Tab): Promise<void> => {
-    if (!tab.path) return
+  /** Копирует путь в буфер; `navigator.clipboard` есть не всегда. */
+  const copyPathValue = async (path: string): Promise<void> => {
     try {
-      await navigator.clipboard.writeText(tab.path)
+      await navigator.clipboard.writeText(path)
       showStatus('путь скопирован')
     } catch {
       const area = document.createElement('textarea')
-      area.value = tab.path
+      area.value = path
       document.body.append(area)
       area.select()
       document.execCommand('copy')
@@ -624,10 +643,17 @@ function boot(): void {
     }
   }
 
-  const reveal = async (tab: Tab): Promise<void> => {
-    if (!tab.path) return
-    const reply = await send('file.reveal', { path: tab.path })
+  const revealPath = async (path: string): Promise<void> => {
+    const reply = await send('file.reveal', { path })
     showStatus(reply.error ? describe(reply) : 'каталог открыт')
+  }
+
+  const copyPath = async (tab: Tab): Promise<void> => {
+    if (tab.path) await copyPathValue(tab.path)
+  }
+
+  const reveal = async (tab: Tab): Promise<void> => {
+    if (tab.path) await revealPath(tab.path)
   }
 
   const askClose = async (message: string): Promise<string> => {
@@ -706,6 +732,47 @@ function boot(): void {
     return true
   }
 
+  /**
+   * Кладёт прочитанный документ в интерфейс: стартовую вкладку-пример заменяет,
+   * иначе открывает новую. Общий путь для диалога, дерева, quick open и броска.
+   */
+  const insertDocument = (path: string, text: string): void => {
+    if (focusExisting(path)) return
+    const replacement = tabs.length === 1 && tabs[0].initial && !tabs[0].dirty
+    if (!replacement) {
+      addTab({ text, path })
+      return
+    }
+    const document = createTabState(text, {
+      onChange: () => { if (active) markDirty(active); scheduleSessionSave() }
+    })
+    const tab = tabs[0]
+    tab.path = path
+    tab.name = basename(path)
+    tab.dirty = false
+    tab.initial = false
+    tab.state = document.state
+    tab.decorations = document.decorations
+    active = tab
+    editor.view.setState(tab.state)
+    repath(tab)
+    renderTabs()
+    updateTitle()
+    showStatus('открыт')
+  }
+
+  /** Открывает файл по известному пути: без диалога, как из дерева проекта. */
+  const openPath = async (path: string): Promise<void> => {
+    if (focusExisting(path)) return
+    const reply = await send('doc.openPath', { path })
+    if (reply.error) {
+      showStatus(describe(reply))
+      return
+    }
+    insertDocument(String(reply.ok?.path ?? path), String(reply.ok?.text ?? ''))
+    log(`tabs: открыт ${path}`)
+  }
+
   const openViaDialog = async (): Promise<void> => {
     const reply = await send('doc.open')
     if (reply.error) {
@@ -713,27 +780,7 @@ function boot(): void {
       return
     }
     const path = String(reply.ok?.path ?? '')
-    const text = String(reply.ok?.text ?? '')
-    if (focusExisting(path)) return
-    const replacement = tabs.length === 1 && tabs[0].initial && !tabs[0].dirty
-    const loaded = createTabState(text, { onChange: () => { if (active) markDirty(active) } })
-    if (replacement) {
-      const tab = tabs[0]
-      tab.path = path
-      tab.name = basename(path)
-      tab.dirty = false
-      tab.initial = false
-      tab.state = loaded.state
-      tab.decorations = loaded.decorations
-      active = tab
-      editor.view.setState(tab.state)
-      repath(tab)
-      renderTabs()
-      updateTitle()
-      showStatus('открыт')
-      return
-    }
-    addTab({ text, path })
+    insertDocument(path, String(reply.ok?.text ?? ''))
     log(`tabs: открыт ${path}`)
   }
 
@@ -1093,6 +1140,459 @@ function boot(): void {
     })
   }
 
+  // ---- Боковая панель: дерево проекта (§4.6) ----
+
+  const sidebarEl = document.getElementById('sidebar')
+  const filesTab = document.getElementById('sidebar-files-tab')
+  const searchTab = document.getElementById('sidebar-search-tab')
+  const filesPanel = document.getElementById('sidebar-files')
+  const searchPanel = document.getElementById('sidebar-search')
+  const treeEl = document.getElementById('tree')
+  const treeRootEl = document.getElementById('tree-root')
+  const treeEmptyEl = document.getElementById('tree-empty')
+  const projectSearchInput = document.getElementById('project-search-input') as HTMLInputElement | null
+  const projectSearchResults = document.getElementById('project-search-results')
+  const projectSearchStatus = document.getElementById('project-search-status')
+  const projectSearchSummary = document.getElementById('project-search-summary')
+  const projectSearchCancel = document.getElementById('project-search-cancel')
+
+  /** Корень открытой папки; `null` — проект не открыт. */
+  let projectRoot: string | null = null
+  /** Скрытые файлы и служебные каталоги в дереве не показываем. */
+  const treeOptions = { showHidden: false }
+  /** Загруженные каталоги по относительному пути; `''` — корень проекта. */
+  const treeChildren = new Map<string, TreeEntry[]>()
+  /** Раскрытые каталоги: раскрытие живёт до смены проекта. */
+  const treeExpanded = new Set<string>()
+  /** Плоский список файлов для quick open; `null` — ещё не запрашивали. */
+  let quickFiles: string[] | null = null
+
+  const treeRow = (entry: TreeEntry, depth: number): HTMLElement => {
+    const row = document.createElement('div')
+    const open = treeExpanded.has(entry.path)
+    row.className = entry.dir ? 'tree-row tree-dir' : 'tree-row tree-file'
+    row.dataset.path = entry.path
+    row.setAttribute('role', 'treeitem')
+    row.title = entry.path
+    row.style.paddingLeft = `${4 + depth * 12}px`
+    if (entry.dir) row.setAttribute('aria-expanded', String(open))
+
+    const twisty = document.createElement('span')
+    twisty.className = 'tree-twisty'
+    twisty.textContent = entry.dir ? (open ? '▾' : '▸') : ''
+    const name = document.createElement('span')
+    name.className = 'tree-name'
+    name.textContent = entry.name
+    row.append(twisty, name)
+
+    row.addEventListener('click', () => {
+      if (entry.dir) void toggleDir(entry.path)
+      else void openTreeFile(entry.path)
+    })
+    row.addEventListener('contextmenu', event => {
+      event.preventDefault()
+      openTreeMenu(entry, event.clientX, event.clientY)
+    })
+    return row
+  }
+
+  const renderTree = (): void => {
+    if (!treeEl) return
+    treeEl.replaceChildren()
+    if (treeEmptyEl) treeEmptyEl.hidden = projectRoot !== null
+    if (!projectRoot) return
+    treeEl.append(...visibleRows(treeChildren, treeExpanded).map(row => treeRow(row.entry, row.depth)))
+  }
+
+  /** Дочитывает один каталог: дерево раскрывается по уровням, а не целиком. */
+  const loadDir = async (rel: string): Promise<void> => {
+    if (!projectRoot) return
+    const reply = await send('project.tree', {
+      root: projectRoot,
+      path: rel,
+      showHidden: treeOptions.showHidden
+    })
+    if (reply.error) {
+      showStatus(`дерево: ${describe(reply)}`)
+      treeExpanded.delete(rel)
+      return
+    }
+    treeChildren.set(rel, parseEntries(reply.ok))
+  }
+
+  const toggleDir = async (rel: string): Promise<void> => {
+    if (treeExpanded.has(rel)) {
+      treeExpanded.delete(rel)
+      renderTree()
+      return
+    }
+    treeExpanded.add(rel)
+    renderTree()
+    if (!treeChildren.has(rel)) await loadDir(rel)
+    renderTree()
+  }
+
+  const openTreeFile = async (rel: string): Promise<void> => {
+    if (!projectRoot) return
+    await openPath(absolutePath(projectRoot, rel))
+  }
+
+  const openTreeMenu = (entry: TreeEntry, x: number, y: number): void => {
+    if (!tabMenu || !projectRoot) return
+    const path = absolutePath(projectRoot, entry.path)
+    tabMenu.replaceChildren(
+      menuButton(entry.dir ? 'Раскрыть' : 'Открыть', () => {
+        if (entry.dir) void toggleDir(entry.path)
+        else void openPath(path)
+      }),
+      menuButton('Показать в проводнике', () => void revealPath(path)),
+      menuButton('Скопировать путь', () => void copyPathValue(path))
+    )
+    placeMenu(tabMenu, x, y)
+  }
+
+  const setSidebarVisible = (visible: boolean): void => {
+    if (!sidebarEl) return
+    sidebarEl.hidden = !visible
+  }
+
+  const selectSidebarTab = (which: 'files' | 'search'): void => {
+    const files = which === 'files'
+    filesTab?.setAttribute('aria-selected', String(files))
+    searchTab?.setAttribute('aria-selected', String(!files))
+    if (filesPanel) filesPanel.hidden = !files
+    if (searchPanel) searchPanel.hidden = files
+    if (files) renderTree()
+    else projectSearchInput?.focus()
+  }
+
+  const toggleSidebar = (): void => {
+    if (!sidebarEl) return
+    setSidebarVisible(sidebarEl.hidden)
+    savePrefs({ sidebar: !sidebarEl.hidden })
+  }
+
+  /** Открывает панель поиска по папке — команда «Поиск по проекту». */
+  const showProjectSearch = (): void => {
+    setSidebarVisible(true)
+    selectSidebarTab('search')
+    savePrefs({ sidebar: true })
+  }
+
+  /** Забывает проект: панель остаётся, дерево показывает «Папка не открыта». */
+  const applyProject = (root: string, entries: TreeEntry[]): void => {
+    projectRoot = root
+    treeChildren.clear()
+    treeExpanded.clear()
+    treeChildren.set('', entries)
+    quickFiles = null
+    if (treeRootEl) {
+      treeRootEl.textContent = basename(root) || root
+      treeRootEl.title = root
+    }
+    renderTree()
+  }
+
+  const openProject = async (): Promise<void> => {
+    const reply = await send('project.open')
+    if (reply.error) {
+      if (reply.error.code !== 'CANCELLED') showStatus(describe(reply))
+      return
+    }
+    const root = String(reply.ok?.root ?? '')
+    if (!root) return
+    applyProject(root, parseEntries(reply.ok))
+    setSidebarVisible(true)
+    selectSidebarTab('files')
+    savePrefs({ project: root, sidebar: true })
+    showStatus(`папка: ${basename(root) || root}`)
+  }
+
+  /** Возвращает проект из настроек; удалённую папку тихо забывает. */
+  const restoreProject = async (root: string): Promise<void> => {
+    const reply = await send('project.tree', {
+      root,
+      path: '',
+      showHidden: treeOptions.showHidden
+    })
+    if (reply.error) {
+      savePrefs({ project: '' })
+      return
+    }
+    applyProject(root, parseEntries(reply.ok))
+  }
+
+  // ---- Поиск по папке (FR-SEARCH-2) ----
+
+  const projectSearchOptions = { caseSensitive: false, wholeWord: false, includeHidden: false }
+  let searchDebounce: number | null = null
+  let searching = false
+  let searchHitCount = 0
+  let searchFileCount = 0
+
+  const setSearchStatus = (text: string, busy = false): void => {
+    if (projectSearchStatus) projectSearchStatus.hidden = false
+    if (projectSearchSummary) projectSearchSummary.textContent = text
+    // Кнопку остановки показываем только во время обхода.
+    if (projectSearchCancel) projectSearchCancel.hidden = !busy
+  }
+
+  const cancelProjectSearch = (): void => {
+    if (!searching) return
+    void send('search.cancel')
+    setSearchStatus('остановлено')
+  }
+
+  const runProjectSearch = (): void => {
+    projectSearchResults?.replaceChildren()
+    searchHitCount = 0
+    searchFileCount = 0
+    const text = projectSearchInput?.value.trim() ?? ''
+    if (!projectRoot) {
+      setSearchStatus('папка не открыта')
+      return
+    }
+    if (!text) {
+      if (projectSearchStatus) projectSearchStatus.hidden = true
+      return
+    }
+    setSearchStatus('поиск…', true)
+    searching = true
+    void send('search.start', {
+      root: projectRoot,
+      text,
+      caseSensitive: projectSearchOptions.caseSensitive,
+      wholeWord: projectSearchOptions.wholeWord,
+      includeHidden: projectSearchOptions.includeHidden
+    }).then(reply => {
+      if (!reply.error) return
+      searching = false
+      setSearchStatus(describe(reply))
+    })
+  }
+
+  /** Ввод не должен запускать обход на каждую букву: ждём паузу. */
+  const scheduleProjectSearch = (): void => {
+    if (searchDebounce !== null) window.clearTimeout(searchDebounce)
+    searchDebounce = window.setTimeout(() => {
+      searchDebounce = null
+      runProjectSearch()
+    }, 220)
+  }
+
+  /** Прокручивает документ к совпадению; строка и столбец считаются с единицы. */
+  const placeCursor = (line: number, column: number): void => {
+    const state = editor.view.state
+    if (!Number.isFinite(line) || line < 1 || line > state.doc.lines) return
+    const target = state.doc.line(line)
+    const position = Math.min(target.to, target.from + Math.max(0, column - 1))
+    editor.view.dispatch({ selection: { anchor: position }, scrollIntoView: true })
+    editor.view.focus()
+  }
+
+  const jumpTo = async (path: string, line: number, column: number): Promise<void> => {
+    if (!focusExisting(path)) {
+      const reply = await send('doc.openPath', { path })
+      if (reply.error) {
+        showStatus(describe(reply))
+        return
+      }
+      insertDocument(String(reply.ok?.path ?? path), String(reply.ok?.text ?? ''))
+    }
+    placeCursor(line, column)
+  }
+
+  const appendSearchResults = (payload: Record<string, unknown>): void => {
+    if (!projectSearchResults) return
+    const files = Array.isArray(payload.files)
+      ? payload.files as Array<Record<string, unknown>>
+      : []
+    for (const file of files) {
+      const rel = String(file.path ?? '')
+      if (!rel) continue
+      const hits = Array.isArray(file.hits) ? file.hits as Array<Record<string, unknown>> : []
+      const path = projectRoot ? absolutePath(projectRoot, rel) : rel
+      const group = document.createElement('div')
+      group.className = 'search-file'
+
+      const head = document.createElement('button')
+      head.type = 'button'
+      head.className = 'search-file-name'
+      head.textContent = rel
+      head.title = path
+      head.addEventListener('click', () => void jumpTo(path, 1, 1))
+      group.append(head)
+
+      for (const hit of hits) {
+        const line = Number(hit.line ?? 0)
+        const row = document.createElement('button')
+        row.type = 'button'
+        row.className = 'search-hit'
+        row.textContent = `${line}: ${String(hit.text ?? '')}`
+        row.title = `Строка ${line}`
+        row.addEventListener('click', () => void jumpTo(path, line, Number(hit.column ?? 0)))
+        group.append(row)
+        searchHitCount += 1
+      }
+      searchFileCount += 1
+      projectSearchResults.append(group)
+    }
+    if (searching) {
+      setSearchStatus(`${searchHitCount} совпадений · ${searchFileCount} файлов…`, true)
+    }
+  }
+
+  const finishSearch = (payload: Record<string, unknown>): void => {
+    searching = false
+    const cancelled = payload.cancelled === true
+    const hits = Number(payload.hits ?? searchHitCount)
+    const files = Number(payload.matched ?? searchFileCount)
+    const scanned = Number(payload.scanned ?? 0)
+    const head = cancelled ? 'остановлено' : 'готово'
+    setSearchStatus(`${head}: ${hits} совп. · ${files} файлов`)
+    if (projectSearchSummary) {
+      projectSearchSummary.title = `Совпадений: ${hits}. Файлов: ${files}. Просмотрено: ${scanned}.`
+    }
+  }
+
+  // ---- Быстрое открытие файла (FR-SEARCH-3) ----
+
+  const quickLayer = document.getElementById('quickopen')
+  const quickInput = document.getElementById('quickopen-input') as HTMLInputElement | null
+  const quickList = document.getElementById('quickopen-list')
+  const quickEmpty = document.getElementById('quickopen-empty')
+
+  let quickShown: string[] = []
+  let quickIndex = 0
+
+  const markQuickSelection = (): void => {
+    quickList?.querySelectorAll<HTMLElement>('.palette-row').forEach((row, index) => {
+      row.setAttribute('aria-selected', String(index === quickIndex))
+    })
+    quickList?.querySelector<HTMLElement>(`#quickopen-row-${quickIndex}`)
+      ?.scrollIntoView({ block: 'nearest' })
+    quickInput?.setAttribute(
+      'aria-activedescendant',
+      quickShown.length > 0 ? `quickopen-row-${quickIndex}` : ''
+    )
+  }
+
+  const quickRow = (path: string, index: number): HTMLButtonElement => {
+    const row = document.createElement('button')
+    row.type = 'button'
+    row.className = 'palette-row'
+    row.id = `quickopen-row-${index}`
+    row.dataset.path = path
+    row.setAttribute('role', 'option')
+    row.setAttribute('aria-selected', String(index === quickIndex))
+
+    const name = document.createElement('span')
+    name.className = 'palette-title'
+    name.textContent = basename(path)
+    const dir = document.createElement('span')
+    dir.className = 'palette-group'
+    dir.textContent = dirName(path)
+    row.append(name, dir)
+
+    row.addEventListener('click', () => void openQuick(path))
+    row.addEventListener('mousemove', () => {
+      if (quickIndex === index) return
+      quickIndex = index
+      markQuickSelection()
+    })
+    return row
+  }
+
+  const renderQuick = (): void => {
+    if (!quickList) return
+    quickShown = rankFiles(quickFiles ?? [], quickInput?.value ?? '')
+    quickIndex = 0
+    quickList.replaceChildren(...quickShown.map((path, index) => quickRow(path, index)))
+    if (quickEmpty) quickEmpty.hidden = quickShown.length > 0
+    markQuickSelection()
+  }
+
+  const closeQuick = (): void => {
+    if (!quickLayer || quickLayer.hidden) return
+    quickLayer.hidden = true
+    editor.view.focus()
+  }
+
+  const openQuick = async (path: string): Promise<void> => {
+    closeQuick()
+    if (!projectRoot) return
+    await openPath(absolutePath(projectRoot, path))
+  }
+
+  const loadQuickFiles = async (): Promise<void> => {
+    if (quickFiles || !projectRoot) return
+    const reply = await send('project.files', { root: projectRoot, limit: 5000 })
+    if (reply.error) {
+      showStatus(`файлы проекта: ${describe(reply)}`)
+      return
+    }
+    quickFiles = parseFiles(reply.ok)
+  }
+
+  const openQuickOpen = async (): Promise<void> => {
+    if (!quickLayer || !quickInput) return
+    if (!projectRoot) {
+      showStatus('сначала откройте папку')
+      return
+    }
+    await loadQuickFiles()
+    quickInput.value = ''
+    quickLayer.hidden = false
+    renderQuick()
+    quickInput.focus()
+  }
+
+  const moveQuick = (delta: number): void => {
+    quickIndex = moveSelection(quickIndex, delta, quickShown.length)
+    markQuickSelection()
+  }
+
+  const runQuick = (): void => {
+    const path = quickShown[quickIndex]
+    if (path) void openQuick(path)
+  }
+
+  quickInput?.addEventListener('input', renderQuick)
+  quickLayer?.addEventListener('mousedown', event => {
+    if (event.target === quickLayer) closeQuick()
+  })
+  projectSearchInput?.addEventListener('input', scheduleProjectSearch)
+  projectSearchInput?.addEventListener('keydown', event => {
+    if (event.key === 'Enter') {
+      event.preventDefault()
+      if (searchDebounce !== null) {
+        window.clearTimeout(searchDebounce)
+        searchDebounce = null
+      }
+      runProjectSearch()
+    } else if (event.key === 'Escape') {
+      event.preventDefault()
+      projectSearchInput.blur()
+      editor.view.focus()
+    }
+  })
+  projectSearchCancel?.addEventListener('click', cancelProjectSearch)
+  document.getElementById('sidebar-files-tab')?.addEventListener('click', () => selectSidebarTab('files'))
+  document.getElementById('sidebar-search-tab')?.addEventListener('click', () => selectSidebarTab('search'))
+  document.getElementById('sidebar-open')?.addEventListener('click', () => void openProject())
+  for (const [id, option] of [
+    ['project-search-case', 'caseSensitive'],
+    ['project-search-word', 'wholeWord'],
+    ['project-search-hidden', 'includeHidden']
+  ] as const) {
+    const button = document.getElementById(id)
+    button?.addEventListener('click', () => {
+      projectSearchOptions[option] = !projectSearchOptions[option]
+      button.setAttribute('aria-pressed', String(projectSearchOptions[option]))
+      runProjectSearch()
+    })
+  }
+
   // ---- Команда-палитра (FR-SEARCH-4) ----
 
   const paletteLayer = document.getElementById('palette')
@@ -1238,6 +1738,10 @@ function boot(): void {
       case 'tabs.new': addTab({ text: '' }); break
       case 'tabs.close': if (active) void closeTab(active); break
       case 'file.open': void openViaDialog(); break
+      case 'project.open': void openProject(); break
+      case 'file.quickOpen': void openQuickOpen(); break
+      case 'search.project': showProjectSearch(); break
+      case 'view.sidebar': toggleSidebar(); break
       case 'file.save': void saveActive(false); break
       case 'file.saveAs': void saveActive(true); break
       case 'export.html': void exportHtml(); break
@@ -1426,7 +1930,24 @@ function boot(): void {
     moveTab(tabs.indexOf(drag.tab), tabs.indexOf(target))
   })
   document.addEventListener('keydown', event => {
-    // Палитра перехватывает клавиши раньше редактора и поиска.
+    // Палитра и быстрое открытие перехватывают клавиши раньше редактора и поиска.
+    if (quickLayer && !quickLayer.hidden) {
+      if (event.key === 'Escape') {
+        event.preventDefault()
+        closeQuick()
+        return
+      }
+      if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+        event.preventDefault()
+        moveQuick(event.key === 'ArrowDown' ? 1 : -1)
+        return
+      }
+      if (event.key === 'Enter') {
+        event.preventDefault()
+        runQuick()
+        return
+      }
+    }
     if (paletteLayer && !paletteLayer.hidden) {
       if (event.key === 'Escape') {
         event.preventDefault()
@@ -1448,6 +1969,28 @@ function boot(): void {
     if (mod && event.shiftKey && event.key.toLowerCase() === 'p') {
       event.preventDefault()
       void openPalette()
+      return
+    }
+    // Сочетания ниже дублируют нативное меню: в окне без меню (проверка в
+    // браузере) они остаются единственным способом вызвать команду.
+    if (mod && event.shiftKey && event.key.toLowerCase() === 'o') {
+      event.preventDefault()
+      void openProject()
+      return
+    }
+    if (mod && event.shiftKey && event.key.toLowerCase() === 'f') {
+      event.preventDefault()
+      showProjectSearch()
+      return
+    }
+    if (mod && event.shiftKey && event.key.toLowerCase() === 'b') {
+      event.preventDefault()
+      toggleSidebar()
+      return
+    }
+    if (mod && !event.shiftKey && event.key.toLowerCase() === 'p') {
+      event.preventDefault()
+      void openQuickOpen()
       return
     }
     if (mod && event.key.toLowerCase() === 'f') {
@@ -1566,10 +2109,18 @@ function boot(): void {
   document.getElementById('win-close')?.addEventListener('click', () => { void requestCloseWindow() })
 
   void send('ui.prefs.get').then(reply => {
-    const prefs = (reply.ok ?? {}) as { theme?: string | null; tabs?: boolean | null; outline?: boolean | null }
+    const prefs = (reply.ok ?? {}) as {
+      theme?: string | null
+      tabs?: boolean | null
+      outline?: boolean | null
+      sidebar?: boolean | null
+      project?: string | null
+    }
     if (prefs.theme) applyTheme(prefs.theme)
     if (prefs.tabs === false) document.body.classList.add('tabs-hidden')
     if (prefs.outline === true) setOutlineVisible(true)
+    if (prefs.sidebar === true) setSidebarVisible(true)
+    if (prefs.project) void restoreProject(prefs.project)
   })
 
   const restoreSession = (payload: Record<string, unknown>): void => {
@@ -1645,10 +2196,18 @@ function boot(): void {
       restoreSession(payload)
       return
     }
+    // Результаты поиска приходят порциями: обход идёт в фоновой нити ядра.
+    if (event === 'search.results') {
+      appendSearchResults(payload)
+      return
+    }
+    if (event === 'search.done') {
+      finishSearch(payload)
+      return
+    }
     if (event !== 'doc.opened') return
     const path = String(payload.path ?? '')
     const text = String(payload.text ?? '')
-    if (focusExisting(path)) return
     // Точка сброса приходит только для файлов, брошенных в окно.
     const at = payload.at as { x?: unknown; y?: unknown } | undefined
     if (at && typeof at.x === 'number' && typeof at.y === 'number') {
@@ -1660,25 +2219,7 @@ function boot(): void {
         return
       }
     }
-    const replacement = tabs.length === 1 && tabs[0].initial && !tabs[0].dirty
-    if (replacement) {
-      const document = createTabState(text, { onChange: () => { if (active) markDirty(active); scheduleSessionSave() } })
-      const tab = tabs[0]
-      tab.path = path
-      tab.name = basename(path)
-      tab.dirty = false
-      tab.initial = false
-      tab.state = document.state
-      tab.decorations = document.decorations
-      active = tab
-      editor.view.setState(tab.state)
-      repath(tab)
-      renderTabs()
-      updateTitle()
-      showStatus('открыт')
-      return
-    }
-    addTab({ text, path })
+    insertDocument(path, text)
   }
 
 

@@ -101,6 +101,40 @@
         </div>
       </header>
       <div id="workspace">
+        <aside id="sidebar" aria-label="Боковая панель" hidden>
+          <div id="sidebar-head" role="tablist" aria-label="Боковая панель">
+            <button id="sidebar-files-tab" type="button" role="tab" aria-selected="true"
+                    aria-controls="sidebar-files">Файлы</button>
+            <button id="sidebar-search-tab" type="button" role="tab" aria-selected="false"
+                    aria-controls="sidebar-search">Поиск</button>
+            <button id="sidebar-open" type="button" title="Открыть папку… (Ctrl+Shift+O)"
+                    aria-label="Открыть папку">…</button>
+          </div>
+          <div id="sidebar-files" role="tabpanel" aria-labelledby="sidebar-files-tab">
+            <p id="tree-root" class="sidebar-hint" title=""></p>
+            <div id="tree" role="tree" aria-label="Файлы проекта"></div>
+            <p id="tree-empty" class="sidebar-hint">Папка не открыта</p>
+          </div>
+          <div id="sidebar-search" role="tabpanel" aria-labelledby="sidebar-search-tab" hidden>
+            <div id="project-search-box">
+              <input id="project-search-input" type="text" placeholder="Искать в папке" autocomplete="off"
+                     spellcheck="false" aria-label="Искать в папке" />
+              <div id="project-search-options">
+                <button id="project-search-case" type="button" class="find-toggle" title="Учитывать регистр"
+                        aria-pressed="false">Aa</button>
+                <button id="project-search-word" type="button" class="find-toggle" title="Слово целиком"
+                        aria-pressed="false">Сл</button>
+                <button id="project-search-hidden" type="button" class="find-toggle" title="Искать в скрытых файлах"
+                        aria-pressed="false">скр</button>
+              </div>
+            </div>
+            <div id="project-search-status" hidden>
+              <span id="project-search-summary" aria-live="polite"></span>
+              <button id="project-search-cancel" type="button" title="Остановить поиск">Стоп</button>
+            </div>
+            <div id="project-search-results" role="tree" aria-label="Результаты поиска"></div>
+          </div>
+        </aside>
         <aside id="outline" aria-label="Оглавление" hidden></aside>
         <main id="surface"><div id="editor" aria-label="Редактор Markdown"></div></main>
         <div id="find" hidden>
@@ -131,6 +165,15 @@
                aria-label="Поиск команды" />
         <div id="palette-list" role="listbox" aria-label="Команды"></div>
         <p id="palette-empty" hidden>Ничего не найдено</p>
+      </div>
+    </div>
+    <div id="quickopen" hidden>
+      <div id="quickopen-panel" role="dialog" aria-modal="true" aria-label="Быстрое открытие файла">
+        <input id="quickopen-input" type="text" placeholder="Имя файла…" autocomplete="off" spellcheck="false"
+               role="combobox" aria-expanded="true" aria-controls="quickopen-list" aria-autocomplete="list"
+               aria-label="Имя файла" />
+        <div id="quickopen-list" role="listbox" aria-label="Файлы"></div>
+        <p id="quickopen-empty" hidden>Ничего не найдено</p>
       </div>
     </div>
     <div id="tab-menu" class="context-menu" role="menu" hidden></div>
