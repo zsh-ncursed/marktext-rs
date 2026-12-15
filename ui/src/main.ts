@@ -1,4 +1,5 @@
 import './styles.css'
+import './themes.css'
 
 import { redo, selectAll, undo } from '@codemirror/commands'
 import type { Compartment, EditorState } from '@codemirror/state'
@@ -292,7 +293,6 @@ function boot(): void {
     if (theme === 'system') delete document.documentElement.dataset.theme
     else document.documentElement.dataset.theme = theme
   }
-
   interface PrefsPatch {
     theme?: string
     tabs?: boolean
@@ -305,6 +305,51 @@ function boot(): void {
 
   const savePrefs = (patch: PrefsPatch): void => {
     void send('ui.prefs.set', patch)
+  }
+
+  // §4.10: пользовательский CSS, масштаб, скрытие полос прокрутки и стиль
+  // заголовка применяются локально и хранятся в настройках ядра.
+  let customSheet: CSSStyleSheet | null = null
+
+  /** Разрешает только безопасный CSS: без `@import`, внешних `url()` и скриптов. */
+  const sanitizeCss = (css: string): string => {
+    const lines = css.split('\n').filter(line => !/^\s*@import\b/.test(line))
+    const blocked =
+      /url\(\s*(?:"|')?(?:https?:)?\/\/|\bjavascript:\s*\(?\s*"|url\(\s*"?data:\s*text\/html|expression\s*\(/i
+    return lines.filter(line => !blocked.test(line)).join('\n')
+  }
+
+  const applyCustomCss = (css: string): void => {
+    if (customSheet) {
+      document.adoptedStyleSheets = document.adoptedStyleSheets.filter(
+        sheet => sheet !== customSheet
+      )
+      customSheet = null
+    }
+    const safe = sanitizeCss(css ?? '')
+    if (!safe.trim()) return
+    try {
+      const sheet = new CSSStyleSheet()
+      sheet.replaceSync(safe) // сам отклоняет @import и неисполнимые правила
+      customSheet = sheet
+      document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet]
+    } catch {
+      // Сломанный CSS тихо игнорируется: хуже не сделать.
+    }
+  }
+
+  const applyAppearance = (prefs: {
+    customCss?: string | null
+    zoom?: number | null
+    hideScrollbar?: boolean | null
+    titleBarStyle?: string | null
+  }): void => {
+    if (typeof prefs.customCss === 'string') applyCustomCss(prefs.customCss)
+    if (typeof prefs.zoom === 'number' && prefs.zoom >= 50 && prefs.zoom <= 200) {
+      document.documentElement.style.zoom = String(prefs.zoom / 100)
+    }
+    document.body.classList.toggle('hide-scrollbar', prefs.hideScrollbar === true)
+    document.body.classList.toggle('native-titlebar', prefs.titleBarStyle === 'native')
   }
 
   const updateTitle = (): void => {
@@ -2265,7 +2310,14 @@ function boot(): void {
       }
       case 'window.new': void send('window.new', { paths: [] }); break
       case 'window.close': void requestCloseWindow(); break
-      default: log(`неизвестная команда: ${id}`)
+      default:
+        if (/^theme\./.test(id)) {
+          // Любая из встроенных тем (§4.10): остальные 33 идут сюда.
+          applyTheme(id.slice('theme.'.length))
+          savePrefs({ theme: id.slice('theme.'.length) })
+        } else {
+          log(`неизвестная команда: ${id}`)
+        }
     }
   }
 
@@ -2621,11 +2673,16 @@ function boot(): void {
       autoSaveDelay?: number | null
       fileSortBy?: string | null
       fileSortOrder?: string | null
+      customCss?: string | null
+      zoom?: number | null
+      hideScrollbar?: boolean | null
+      titleBarStyle?: string | null
     }
     defaultOpenMode = normalizeOpenMode(prefs.defaultOpenMode)
     autoSave = prefs.autoSave === true
     treeSortBy = normalizeSortBy(prefs.fileSortBy)
     treeSortDesc = prefs.fileSortOrder === 'desc'
+    applyAppearance(prefs)
     if (typeof prefs.autoSaveDelay === 'number' && prefs.autoSaveDelay >= 500) {
       autoSaveDelay = prefs.autoSaveDelay
     }

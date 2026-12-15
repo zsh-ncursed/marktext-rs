@@ -39,6 +39,14 @@ pub struct Prefs {
     pub tree_show_hidden: Option<bool>,
     /// Язык интерфейса (§4.11): `ru` | `en`.
     pub language: Option<String>,
+    /// Пользовательский CSS (§4.10): безопасная область без `@import`/внешних `url()`.
+    pub custom_css: Option<String>,
+    /// Масштаб интерфейса (§4.10): проценты, 50–200 (0.5×–2.0×).
+    pub zoom: Option<u8>,
+    /// Скрывать полосы прокрутки (§4.10).
+    pub hide_scrollbar: Option<bool>,
+    /// Стиль заголовка окна (§4.10): `custom` | `native`.
+    pub title_bar_style: Option<String>,
 }
 
 impl Prefs {
@@ -47,11 +55,6 @@ impl Prefs {
         let Ok(value) = serde_json::from_str::<Value>(text) else {
             return Self::default();
         };
-        let theme = value
-            .get("theme")
-            .and_then(Value::as_str)
-            .filter(|theme| matches!(*theme, "light" | "dark" | "system"))
-            .map(str::to_owned);
         let tabs = value.get("tabs").and_then(Value::as_bool);
         let outline = value.get("outline").and_then(Value::as_bool);
         let project = value
@@ -106,6 +109,30 @@ impl Prefs {
             .and_then(Value::as_str)
             .filter(|lang| matches!(*lang, "ru" | "en"))
             .map(str::to_owned);
+        // §4.10: отдельные поля под выбранную тему, свой CSS, масштаб и рамку.
+        let theme = value
+            .get("theme")
+            .and_then(Value::as_str)
+            .filter(|theme| {
+                matches!(*theme, "light" | "dark" | "system") || crate::themes::has(theme)
+            })
+            .map(str::to_owned);
+        let custom_css = value
+            .get("customCss")
+            .and_then(Value::as_str)
+            .map(str::to_owned)
+            .filter(|css| !css.trim().is_empty());
+        let zoom = value
+            .get("zoom")
+            .and_then(Value::as_u64)
+            .and_then(|zoom| u8::try_from(zoom).ok())
+            .filter(|zoom| (50..=200).contains(zoom));
+        let hide_scrollbar = value.get("hideScrollbar").and_then(Value::as_bool);
+        let title_bar_style = value
+            .get("titleBarStyle")
+            .and_then(Value::as_str)
+            .filter(|style| matches!(*style, "custom" | "native"))
+            .map(str::to_owned);
         Self {
             theme,
             tabs,
@@ -124,6 +151,10 @@ impl Prefs {
             word_wrap_in_toc,
             tree_show_hidden,
             language,
+            custom_css,
+            zoom,
+            hide_scrollbar,
+            title_bar_style,
         }
     }
 
@@ -146,6 +177,10 @@ impl Prefs {
             "wordWrapInToc": self.word_wrap_in_toc,
             "treeShowHidden": self.tree_show_hidden,
             "language": self.language,
+            "customCss": self.custom_css,
+            "zoom": self.zoom,
+            "hideScrollbar": self.hide_scrollbar,
+            "titleBarStyle": self.title_bar_style,
         })
         .to_string()
     }
@@ -197,6 +232,10 @@ mod tests {
             word_wrap_in_toc: Some(true),
             tree_show_hidden: Some(true),
             language: Some("en".into()),
+            custom_css: Some("/* нет */".into()),
+            zoom: Some(120),
+            hide_scrollbar: Some(true),
+            title_bar_style: Some("native".into()),
         };
         assert_eq!(Prefs::parse(&prefs.to_json()), prefs);
     }
@@ -253,6 +292,26 @@ mod tests {
         assert_eq!(
             Prefs::parse(r#"{"project":"/tmp/p","sidebar":false}"#).project,
             Some("/tmp/p".into())
+        );
+    }
+
+    #[test]
+    fn accepts_catalog_theme_and_rejects_bad_appearance() {
+        let prefs = Prefs::parse(
+            r#"{"theme":"dracula","customCss":"  ","zoom":120,"hideScrollbar":true,"titleBarStyle":"native"}"#,
+        );
+        assert_eq!(prefs.theme, Some("dracula".into()));
+        assert_eq!(prefs.custom_css, None, "пустой CSS не хранится");
+        assert_eq!(prefs.zoom, Some(120));
+        assert_eq!(prefs.hide_scrollbar, Some(true));
+        assert_eq!(prefs.title_bar_style, Some("native".into()));
+        assert_eq!(
+            Prefs::parse(r#"{"zoom":0.1,"titleBarStyle":"weird"}"#).zoom,
+            None
+        );
+        assert_eq!(
+            Prefs::parse(r#"{"titleBarStyle":"weird"}"#).title_bar_style,
+            None
         );
     }
 }

@@ -299,6 +299,14 @@ pub enum Kind {
         tree_show_hidden: Option<bool>,
         /// Язык интерфейса (§4.11): `ru` | `en`.
         language: Option<String>,
+        /// Пользовательский CSS (§4.10) — безопасная область.
+        custom_css: Option<String>,
+        /// Масштаб интерфейса (§4.10): проценты, 50–200 (0.5×–2.0×).
+        zoom: Option<u8>,
+        /// Скрывать полосы прокрутки (§4.10).
+        hide_scrollbar: Option<bool>,
+        /// Стиль заголовка окна (§4.10): `custom` | `native`.
+        title_bar_style: Option<String>,
     },
     /// Диагностическая строка интерфейса в журнал ядра (`MTX_TRACE=1`).
     UiLog {
@@ -323,6 +331,8 @@ pub enum Kind {
     LocaleCatalog {
         language: Option<String>,
     },
+    /// Список встроенных тем (§4.10): метаданные для интерфейса и рамки окна.
+    ThemeList,
     /// Выполнить команду по идентификатору. Палитра идёт тем же путём, что и
     /// меню: решение «ядро или интерфейс» принимает `Host::dispatch`.
     CommandRun {
@@ -572,6 +582,15 @@ pub fn parse(raw: &str) -> Parsed {
                 .get("treeShowHidden")
                 .and_then(Value::as_bool),
             language: optional_text(&request.params, "language"),
+            custom_css: optional_text(&request.params, "customCss"),
+            zoom: request
+                .params
+                .get("zoom")
+                .and_then(Value::as_u64)
+                .and_then(|zoom| u8::try_from(zoom).ok())
+                .filter(|zoom| (50..=200).contains(zoom)),
+            hide_scrollbar: request.params.get("hideScrollbar").and_then(Value::as_bool),
+            title_bar_style: optional_text(&request.params, "titleBarStyle"),
         },
         "ui.log" => match text(&request.params, "message") {
             Ok(message) => Kind::UiLog { message },
@@ -704,6 +723,7 @@ pub fn parse(raw: &str) -> Parsed {
         "ui.locale" => Kind::LocaleCatalog {
             language: optional_text(&request.params, "language"),
         },
+        "theme.list" => Kind::ThemeList,
         "command.run" => match text(&request.params, "id") {
             Ok(id) => Kind::CommandRun { id },
             Err(mut reply) => {
@@ -875,6 +895,10 @@ mod tests {
                 word_wrap_in_toc: None,
                 tree_show_hidden: None,
                 language: None,
+                custom_css: None,
+                zoom: None,
+                hide_scrollbar: None,
+                title_bar_style: None,
             }
         );
         let Parsed::Command(command) = parse(r#"{"id":4,"method":"ui.prefs.get"}"#) else {
@@ -900,6 +924,36 @@ mod tests {
             panic!("ожидалась команда");
         };
         assert_eq!(command.kind, Kind::LocaleCatalog { language: None });
+    }
+
+    #[test]
+    fn parses_theme_list_and_appearance_prefs() {
+        let Parsed::Command(command) = parse(r#"{"id":7,"method":"theme.list"}"#) else {
+            panic!("ожидалась команда");
+        };
+        assert_eq!(command.kind, Kind::ThemeList);
+        let Parsed::Command(command) = parse(
+            r#"{"id":8,"method":"ui.prefs.set","params":{"customCss":"x{}","zoom":130,"hideScrollbar":true,"titleBarStyle":"native","zoom":300}}"#,
+        ) else {
+            panic!("ожидалась команда");
+        };
+        let Kind::UiPrefsSet {
+            custom_css,
+            zoom,
+            hide_scrollbar,
+            title_bar_style,
+            ..
+        } = command.kind
+        else {
+            panic!("UiPrefsSet");
+        };
+        assert_eq!(custom_css, Some("x{}".into()));
+        assert_eq!(
+            zoom, None,
+            "zoom 300 вне диапазона; дубль-ключ берёт последний"
+        );
+        assert_eq!(hide_scrollbar, Some(true));
+        assert_eq!(title_bar_style, Some("native".into()));
     }
 
     #[test]

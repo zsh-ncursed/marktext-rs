@@ -22,6 +22,7 @@ mod recent;
 mod session;
 mod single;
 mod state;
+mod themes;
 mod webkit;
 
 use std::cell::RefCell;

@@ -708,6 +708,10 @@ impl Host {
                         "wordWrapInToc": prefs.word_wrap_in_toc,
                         "treeShowHidden": prefs.tree_show_hidden,
                         "language": prefs.language,
+                        "customCss": prefs.custom_css,
+                        "zoom": prefs.zoom,
+                        "hideScrollbar": prefs.hide_scrollbar,
+                        "titleBarStyle": prefs.title_bar_style,
                     }),
                 )
             }
@@ -729,6 +733,10 @@ impl Host {
                 word_wrap_in_toc,
                 tree_show_hidden,
                 language,
+                custom_css,
+                zoom,
+                hide_scrollbar,
+                title_bar_style,
             } => {
                 let mut prefs = self.prefs.borrow_mut();
                 if theme.is_some() {
@@ -792,6 +800,20 @@ impl Host {
                         .any(|(code, _)| *code == language)
                     {
                         prefs.language = Some(language);
+                    }
+                }
+                if custom_css.is_some() {
+                    prefs.custom_css = custom_css;
+                }
+                if zoom.is_some() {
+                    prefs.zoom = zoom;
+                }
+                if hide_scrollbar.is_some() {
+                    prefs.hide_scrollbar = hide_scrollbar;
+                }
+                if let Some(style) = title_bar_style {
+                    if matches!(style.as_str(), "custom" | "native") {
+                        prefs.title_bar_style = Some(style);
                     }
                 }
                 crate::state::save(&prefs);
@@ -897,6 +919,15 @@ impl Host {
                 let language = requested.unwrap_or(current);
                 let strings = crate::locales::ui_catalog(language);
                 Reply::ok(id, json!({ "language": language, "strings": strings }))
+            }
+            Kind::ThemeList => {
+                let themes: Vec<Value> = crate::themes::THEMES
+                    .iter()
+                    .map(|theme| {
+                        json!({ "id": theme.id, "name": theme.name, "kind": theme.kind, "title": theme.title })
+                    })
+                    .collect();
+                Reply::ok(id, json!({ "themes": themes }))
             }
             Kind::CommandRun { id: command } => {
                 // Тот же путь, что и у меню: часть команд исполняет ядро,
