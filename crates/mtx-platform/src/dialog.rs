@@ -34,6 +34,13 @@ fn html_filter() -> FileFilter {
     filter
 }
 
+fn pdf_filter() -> FileFilter {
+    let filter = FileFilter::new();
+    filter.set_name(Some("PDF"));
+    filter.add_pattern("*.pdf");
+    filter
+}
+
 fn dialog(
     parent: &Window,
     title: &str,
@@ -115,6 +122,17 @@ pub fn pick_save_html(parent: &Window, suggested: Option<&str>) -> Option<PathBu
         "Экспорт в HTML",
         "Экспортировать",
         html_filter(),
+        suggested,
+    )
+}
+
+/// Диалог экспорта в PDF (§4.8): имя `note.pdf` и фильтр `*.pdf`.
+pub fn pick_save_pdf(parent: &Window, suggested: Option<&str>) -> Option<PathBuf> {
+    save_dialog(
+        parent,
+        "Экспорт в PDF",
+        "Экспортировать",
+        pdf_filter(),
         suggested,
     )
 }

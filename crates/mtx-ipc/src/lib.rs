@@ -281,6 +281,22 @@ pub enum Kind {
         auto_save: Option<bool>,
         /// Задержка автосохранения, мс.
         auto_save_delay: Option<u32>,
+        /// Порядок сортировки дерева (§4.6): `title` | `modified` | `created`.
+        file_sort_by: Option<String>,
+        /// Направление сортировки дерева: `asc` | `desc`.
+        file_sort_order: Option<String>,
+        /// Glob-шаблоны исключений дерева (`treePathExcludePatterns`).
+        tree_exclusions: Option<Vec<String>>,
+        /// Показывать открытые файлы в дереве (`openedFilesInSidebar`).
+        opened_files_in_sidebar: Option<bool>,
+        /// Раскрывать дерево до активного файла (`autoRevealInSidebar`).
+        auto_reveal_in_sidebar: Option<bool>,
+        /// Сторона панели оглавления: `left` | `right` (`tocPosition`).
+        toc_position: Option<String>,
+        /// Переносить длинные строки оглавления (`wordWrapInToc`).
+        word_wrap_in_toc: Option<bool>,
+        /// Показывать скрытые файлы в дереве.
+        tree_show_hidden: Option<bool>,
     },
     /// Диагностическая строка интерфейса в журнал ядра (`MTX_TRACE=1`).
     UiLog {
@@ -307,12 +323,24 @@ pub enum Kind {
     },
     /// Экспорт документа в самостоятельный HTML (§4.8): ядро разбирает текст,
     /// спрашивает путь и пишет страницу. `source` — путь к `.md` для имени
-    /// по умолчанию, `theme` — `auto`/`light`/`dark`.
+    /// по умолчанию, `theme` — `auto`/`light`/`dark`. `plain` — экспорт без
+    /// стилизации.
     ExportHtml {
         text: String,
         source: Option<String>,
         theme: Option<String>,
+        plain: bool,
     },
+    /// Экспорт в PDF (§4.8): страница собирается как для HTML и печатается
+    /// WebKit в файл, который выбирает пользователь.
+    PdfExport {
+        text: String,
+        source: Option<String>,
+        theme: Option<String>,
+    },
+    /// Системный диалог печати (§7.12): печатает текущую страницу окна (%7.12).
+    /// Интерфейс перед вызовом может сохранить документ; сам диалог открывает ядро.
+    Print,
     /// Диалог выбора папки проекта (§4.6); возвращает корень и его содержимое.
     ProjectOpen,
     /// Содержимое одного каталога проекта — дерево грузится по уровням.
@@ -320,6 +348,19 @@ pub enum Kind {
         root: String,
         path: String,
         show_hidden: bool,
+        /// `title` | `modified` | `created` (§4.6).
+        sort_by: String,
+        sort_desc: bool,
+        /// Glob-шаблоны исключений (`treePathExcludePatterns`).
+        exclusions: Vec<String>,
+    },
+    /// Создать пустой файл в каталоге проекта (§4.6).
+    FileCreate {
+        path: String,
+    },
+    /// Создать каталог в проекте (§4.6).
+    FileCreateDir {
+        path: String,
     },
     /// Плоский список файлов для quick open (FR-SEARCH-3).
     ProjectFiles {
@@ -483,6 +524,33 @@ pub fn parse(raw: &str) -> Parsed {
                 .get("autoSaveDelay")
                 .and_then(Value::as_u64)
                 .map(|delay| delay as u32),
+            file_sort_by: optional_text(&request.params, "fileSortBy"),
+            file_sort_order: optional_text(&request.params, "fileSortOrder"),
+            tree_exclusions: request
+                .params
+                .get("treePathExcludePatterns")
+                .and_then(Value::as_array)
+                .map(|items| {
+                    items
+                        .iter()
+                        .filter_map(Value::as_str)
+                        .map(str::to_owned)
+                        .collect()
+                }),
+            opened_files_in_sidebar: request
+                .params
+                .get("openedFilesInSidebar")
+                .and_then(Value::as_bool),
+            auto_reveal_in_sidebar: request
+                .params
+                .get("autoRevealInSidebar")
+                .and_then(Value::as_bool),
+            toc_position: optional_text(&request.params, "tocPosition"),
+            word_wrap_in_toc: request.params.get("wordWrapInToc").and_then(Value::as_bool),
+            tree_show_hidden: request
+                .params
+                .get("treeShowHidden")
+                .and_then(Value::as_bool),
         },
         "ui.log" => match text(&request.params, "message") {
             Ok(message) => Kind::UiLog { message },
@@ -624,19 +692,50 @@ pub fn parse(raw: &str) -> Parsed {
                 text,
                 source: optional_text(&request.params, "source"),
                 theme: optional_text(&request.params, "theme"),
+                plain: flag(&request.params, "plain", false),
             },
             Err(mut reply) => {
                 reply.id = id;
                 return Parsed::Rejected(reply);
             }
         },
+        "export.pdf" => match text(&request.params, "text") {
+            Ok(text) => Kind::PdfExport {
+                text,
+                source: optional_text(&request.params, "source"),
+                theme: optional_text(&request.params, "theme"),
+            },
+            Err(mut reply) => {
+                reply.id = id;
+                return Parsed::Rejected(reply);
+            }
+        },
+        "print.dialog" => Kind::Print,
         "project.open" => Kind::ProjectOpen,
         "project.tree" => match text(&request.params, "root") {
             Ok(root) => Kind::ProjectTree {
                 root,
                 path: optional_text(&request.params, "path").unwrap_or_default(),
                 show_hidden: flag(&request.params, "showHidden", false),
+                sort_by: optional_text(&request.params, "sortBy")
+                    .unwrap_or_else(|| "title".into()),
+                sort_desc: flag(&request.params, "sortDesc", false),
+                exclusions: strings(&request.params, "exclusions"),
             },
+            Err(mut reply) => {
+                reply.id = id;
+                return Parsed::Rejected(reply);
+            }
+        },
+        "file.create" => match text(&request.params, "path") {
+            Ok(path) => Kind::FileCreate { path },
+            Err(mut reply) => {
+                reply.id = id;
+                return Parsed::Rejected(reply);
+            }
+        },
+        "file.createDir" => match text(&request.params, "path") {
+            Ok(path) => Kind::FileCreateDir { path },
             Err(mut reply) => {
                 reply.id = id;
                 return Parsed::Rejected(reply);
@@ -741,6 +840,14 @@ mod tests {
                 default_open_mode: None,
                 auto_save: None,
                 auto_save_delay: None,
+                file_sort_by: None,
+                file_sort_order: None,
+                tree_exclusions: None,
+                opened_files_in_sidebar: None,
+                auto_reveal_in_sidebar: None,
+                toc_position: None,
+                word_wrap_in_toc: None,
+                tree_show_hidden: None,
             }
         );
         let Parsed::Command(command) = parse(r#"{"id":4,"method":"ui.prefs.get"}"#) else {
@@ -974,29 +1081,75 @@ mod tests {
                 text: "# a\n".into(),
                 source: Some("/tmp/a.md".into()),
                 theme: Some("dark".into()),
+                plain: false,
             }
         );
     }
 
     #[test]
-    fn export_html_without_optional_params() {
-        let command = command(r#"{"id":10,"method":"export.html","params":{"text":"x"}}"#);
+    fn export_html_plain_flag_is_parsed() {
+        let command = command(r#"{"id":10,"method":"export.html","params":{"text":"x","plain":true}}"#);
         assert_eq!(
             command.kind,
             Kind::ExportHtml {
                 text: "x".into(),
                 source: None,
                 theme: None,
+                plain: true,
+            }
+        );
+    }
+
+    #[test]
+    fn export_html_without_optional_params() {
+        let command = command(r#"{"id":11,"method":"export.html","params":{"text":"x"}}"#);
+        assert_eq!(
+            command.kind,
+            Kind::ExportHtml {
+                text: "x".into(),
+                source: None,
+                theme: None,
+                plain: false,
             }
         );
     }
 
     #[test]
     fn export_html_requires_text() {
-        let Parsed::Rejected(reply) = parse(r#"{"id":11,"method":"export.html"}"#) else {
+        let Parsed::Rejected(reply) = parse(r#"{"id":12,"method":"export.html"}"#) else {
             panic!("ожидался отказ");
         };
-        assert_eq!(reply.id, 11);
+        assert_eq!(reply.id, 12);
+        assert_eq!(reply.error.unwrap().code, "BAD_PARAMS");
+    }
+
+    #[test]
+    fn print_dialog_is_parsed() {
+        let command = command(r#"{"id":13,"method":"print.dialog"}"#);
+        assert_eq!(command.kind, Kind::Print);
+    }
+
+    #[test]
+    fn export_pdf_carries_source_and_theme() {
+        let command = command(
+            r##"{"id":14,"method":"export.pdf","params":{"text":"# a\n","source":"/tmp/a.md","theme":"dark"}}"##,
+        );
+        assert_eq!(
+            command.kind,
+            Kind::PdfExport {
+                text: "# a\n".into(),
+                source: Some("/tmp/a.md".into()),
+                theme: Some("dark".into()),
+            }
+        );
+    }
+
+    #[test]
+    fn export_pdf_requires_text() {
+        let Parsed::Rejected(reply) = parse(r#"{"id":15,"method":"export.pdf"}"#) else {
+            panic!("ожидался отказ");
+        };
+        assert_eq!(reply.id, 15);
         assert_eq!(reply.error.unwrap().code, "BAD_PARAMS");
     }
 
@@ -1022,6 +1175,9 @@ mod tests {
                 root: "/tmp/p".into(),
                 path: "sub".into(),
                 show_hidden: true,
+                sort_by: "title".into(),
+                sort_desc: false,
+                exclusions: Vec::new(),
             }
         );
         // Пустой `path` — сам корень проекта.
@@ -1032,6 +1188,9 @@ mod tests {
                 root: "/tmp/p".into(),
                 path: String::new(),
                 show_hidden: false,
+                sort_by: "title".into(),
+                sort_desc: false,
+                exclusions: Vec::new(),
             }
         );
         let files = command(r#"{"id":14,"method":"project.files","params":{"root":"/tmp/p"}}"#);

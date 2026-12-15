@@ -15,6 +15,7 @@ mod images;
 mod ipc_link;
 mod menu;
 mod navigation;
+mod pdf;
 mod protocol;
 mod recent;
 mod session;
@@ -272,6 +273,7 @@ fn main() -> wry::Result<()> {
     let mut imecheck = false;
     let mut modescheck = false;
     let mut windowcheck = false;
+    let mut pdfcheck = false;
     for arg in std::env::args_os().skip(1) {
         match arg.to_str() {
             Some("--bench") => bench = true,
@@ -279,6 +281,7 @@ fn main() -> wry::Result<()> {
             Some("--imecheck") => imecheck = true,
             Some("--modescheck") => modescheck = true,
             Some("--windowcheck") => windowcheck = true,
+            Some("--pdfcheck") => pdfcheck = true,
             Some("--version") | Some("-V") => {
                 println!("marktext-rs {}", env!("CARGO_PKG_VERSION"));
                 return Ok(());
@@ -301,6 +304,35 @@ fn main() -> wry::Result<()> {
     // §7.10: файл из второго запуска открывается вкладкой в уже работающем окне.
     if !startup.is_empty() && single::forward(&startup) {
         return Ok(());
+    }
+
+    // Диагностика §4.8: печатает пробную страницу в /tmp/mtx-probe.pdf и выходит.
+    if pdfcheck {
+        if gtk::init().is_err() {
+            eprintln!("[pdf] gtk init failed");
+            std::process::exit(1);
+        }
+        let html = mtx_export::export(
+            "# Заголовок\n\nТекст с **жирным** и таблицей.\n\n```rust\nfn main() {}\n```\n\n| a | b |\n| - | - |\n| 1 | 2 |\n",
+            Some("probe.md"),
+            mtx_export::Theme::Light,
+            false,
+        );
+        let out = PathBuf::from("/tmp/mtx-probe.pdf");
+        match pdf::html_to_pdf(&html, &out) {
+            Ok(()) => {
+                let size = std::fs::metadata(&out).map(|m| m.len()).unwrap_or(0);
+                eprintln!("[pdf] OK: {} bytes", size);
+                if size < 1000 {
+                    std::process::exit(2);
+                }
+                return Ok(());
+            }
+            Err(message) => {
+                eprintln!("[pdf] FAIL: {message}");
+                std::process::exit(3);
+            }
+        }
     }
 
     let mut loop_builder = EventLoopBuilder::<UserEvent>::with_user_event();

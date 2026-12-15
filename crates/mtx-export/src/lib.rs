@@ -123,6 +123,23 @@ pub fn html_page(title: &str, body: &str, theme: Theme) -> String {
     )
 }
 
+/// Минимальная HTML-страница без стилизации (§4.8 «Plain/Light HTML»).
+/// Открывается в браузере как есть; разметку задаёт только Markdown.
+pub fn html_plain(title: &str, body: &str) -> String {
+    let title = if title.trim().is_empty() {
+        "Документ"
+    } else {
+        title.trim()
+    };
+    format!(
+        "<!doctype html>\n<html lang=\"ru\">\n<head>\n<meta charset=\"utf-8\">\n\
+<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n\
+<title>{}</title>\n</head>\n<body>\n<main>\n{}\n</main>\n</body>\n</html>\n",
+        escape(title),
+        body.trim_end()
+    )
+}
+
 /// Имя файла для экспорта: `note.md` → `note.html`, пустое — `untitled.html`.
 pub fn html_file_name(source: Option<&str>) -> String {
     let stem = source
@@ -130,6 +147,15 @@ pub fn html_file_name(source: Option<&str>) -> String {
         .and_then(|name| name.rsplit_once('.').map(|(stem, _)| stem))
         .filter(|stem| !stem.is_empty());
     format!("{}.html", stem.unwrap_or("untitled"))
+}
+
+/// Имя PDF-файла: `note.md` → `note.pdf`, пустое — `untitled.pdf` (§4.8).
+pub fn pdf_file_name(source: Option<&str>) -> String {
+    let stem = source
+        .map(|name| name.rsplit(['/', '\\']).next().unwrap_or(name))
+        .and_then(|name| name.rsplit_once('.').map(|(stem, _)| stem))
+        .filter(|stem| !stem.is_empty());
+    format!("{}.pdf", stem.unwrap_or("untitled"))
 }
 
 /// Заголовок страницы: первый заголовок документа, иначе имя файла без расширения.
@@ -148,17 +174,21 @@ pub fn document_title(heading: Option<&str>, source: Option<&str>) -> String {
 
 /// Готовая страница по тексту документа: разбирает ядро (`mtx-markdown`),
 /// оформляет этот модуль. `source` — путь к `.md`, из него берётся имя, если
-/// в документе нет заголовка.
-pub fn export(markdown: &str, source: Option<&str>, theme: Theme) -> String {
+/// в документе нет заголовка. `plain` — вариант без стилей.
+pub fn export(markdown: &str, source: Option<&str>, theme: Theme, plain: bool) -> String {
     let mut options = mtx_markdown::ParseOptions::marktext();
     // Подсветка нужна только странице: классы syntect плюс CSS из `styles`.
-    options.highlight_code = true;
+    options.highlight_code = !plain;
     let document = mtx_markdown::parse_document(markdown, &options);
     let heading = document
         .headings
         .first()
         .map(|heading| heading.text.as_str());
-    html_page(&document_title(heading, source), &document.html, theme)
+    if plain {
+        html_plain(&document_title(heading, source), &document.html)
+    } else {
+        html_page(&document_title(heading, source), &document.html, theme)
+    }
 }
 
 #[cfg(test)]
@@ -233,6 +263,15 @@ mod tests {
     }
 
     #[test]
+    fn pdf_file_name_uses_pdf_extension() {
+        assert_eq!(pdf_file_name(Some("note.md")), "note.pdf");
+        assert_eq!(pdf_file_name(Some("a.b.md")), "a.b.pdf");
+        assert_eq!(pdf_file_name(Some("dir/note.md")), "note.pdf");
+        assert_eq!(pdf_file_name(Some("note")), "untitled.pdf");
+        assert_eq!(pdf_file_name(None), "untitled.pdf");
+    }
+
+    #[test]
     fn title_prefers_first_heading() {
         assert_eq!(
             document_title(Some(" Введение "), Some("note.md")),
@@ -249,6 +288,7 @@ mod tests {
             "# Введение\n\nТекст с **жирным**.\n",
             Some("note.md"),
             Theme::Auto,
+            false,
         );
         assert!(page.contains("<title>Введение</title>"));
         // Заголовок получает якорь: по нему работают ссылки на разделы.
@@ -263,7 +303,7 @@ mod tests {
     #[test]
     fn export_keeps_gfm_tables_and_task_lists() {
         let source = "| a | b |\n| - | - |\n| 1 | 2 |\n\n- [x] готово\n";
-        let page = export(source, None, Theme::Light);
+        let page = export(source, None, Theme::Light, false);
         assert!(page.contains("<table>"));
         assert!(page.contains("<td>1</td>"));
         assert!(page.contains("type=\"checkbox\""));
@@ -271,7 +311,7 @@ mod tests {
 
     #[test]
     fn export_highlights_code_blocks() {
-        let page = export("```rust\nfn main() {}\n```\n", None, Theme::Light);
+        let page = export("```rust\nfn main() {}\n```\n", None, Theme::Light, false);
         // Разметка подсветки и её CSS встроены в страницу (§4.8).
         assert!(page.contains("class=\"syntax-highlighting\""));
         assert!(page.contains("source rust"));
@@ -280,15 +320,27 @@ mod tests {
 
     #[test]
     fn export_without_heading_uses_file_name() {
-        let page = export("просто текст\n", Some("dir/заметка.md"), Theme::Auto);
+        let page = export("просто текст\n", Some("dir/заметка.md"), Theme::Auto, false);
         assert!(page.contains("<title>заметка</title>"));
         assert!(page.contains("<p>просто текст</p>"));
     }
 
     #[test]
     fn export_of_empty_document_still_builds_page() {
-        let page = export("", None, Theme::Auto);
+        let page = export("", None, Theme::Auto, false);
         assert!(page.contains("<title>Документ</title>"));
         assert!(page.trim_end().ends_with("</html>"));
+    }
+
+    #[test]
+    fn export_plain_has_no_styles() {
+        let page = export("# А\n\nтекст\n", None, Theme::Light, true);
+        assert!(page.contains("<title>А</title>"));
+        assert!(page.contains("<h1"));
+        // Ни стилей, ни подсветки, ни внешних файлов.
+        assert!(!page.contains("<style>"));
+        assert!(!page.contains("syntax-highlighting"));
+        assert!(!page.contains("<link"));
+        assert!(!page.contains("<script"));
     }
 }

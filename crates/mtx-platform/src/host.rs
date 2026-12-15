@@ -379,9 +379,20 @@ impl Host {
     }
 
     /// Экспорт в самостоятельный HTML (§4.8): страницу собирает `mtx-export`,
-    /// ядро только спрашивает путь и пишет файл.
-    fn export_html(&self, text: &str, source: Option<&str>, theme: Option<&str>) -> Reply {
-        let page = mtx_export::export(text, source, mtx_export::Theme::from_preference(theme));
+    /// ядро только спрашивает путь и пишет файл. `plain` — без стилизации.
+    fn export_html(
+        &self,
+        text: &str,
+        source: Option<&str>,
+        theme: Option<&str>,
+        plain: bool,
+    ) -> Reply {
+        let page = mtx_export::export(
+            text,
+            source,
+            mtx_export::Theme::from_preference(theme),
+            plain,
+        );
         let suggested = mtx_export::html_file_name(source);
         let Some(path) = dialog::pick_save_html(self.window.upcast_ref(), Some(&suggested)) else {
             return Reply::err(0, "CANCELLED", "диалог закрыт без выбора");
@@ -395,10 +406,43 @@ impl Host {
         }
     }
 
+    /// Системный диалог печати (§7.12): печатает текущую страницу окна через
+    /// WebKitGTK. Диалог сам даёт предпросмотр и «печать в файл» (PDF).
+    fn print_dialog(&self) -> Reply {
+        let webview = self.webview.borrow();
+        let Some(webview) = webview.as_ref() else {
+            return Reply::err(0, "NO_WEBVIEW", "страница ещё не готова");
+        };
+        if webview.print().is_err() {
+            return Reply::err(0, "PRINT", "не удалось открыть диалог печати");
+        }
+        Reply::ok(0, json!({}))
+    }
+
+    /// Экспорт в PDF (§4.8): страницу печатает WebKit в выбранный файл.
+    fn export_pdf(&self, text: &str, source: Option<&str>, theme: Option<&str>) -> Reply {
+        let page = mtx_export::export(
+            text,
+            source,
+            mtx_export::Theme::from_preference(theme),
+            false,
+        );
+        let suggested = mtx_export::pdf_file_name(source);
+        let Some(path) = dialog::pick_save_pdf(self.window.upcast_ref(), Some(&suggested)) else {
+            return Reply::err(0, "CANCELLED", "диалог закрыт без выбора");
+        };
+        match crate::pdf::html_to_pdf(&page, &path) {
+            Ok(()) => {
+                eprintln!("[export] {}", path.display());
+                Reply::ok(0, json!({ "path": path.display().to_string() }))
+            }
+            Err(message) => Reply::err(0, "PDF", message),
+        }
+    }
+
     /// Записи одного каталога в виде, который рисует дерево интерфейса.
-    fn entries(root: &Path, rel: &str, show_hidden: bool) -> Result<Value, Reply> {
-        let options = mtx_search::TreeOptions { show_hidden };
-        let entries = mtx_search::list_dir(root, rel, &options).map_err(|error| {
+    fn entries(root: &Path, rel: &str, options: &mtx_search::TreeOptions) -> Result<Value, Reply> {
+        let entries = mtx_search::list_dir(root, rel, options).map_err(|error| {
             Reply::err(0, "TREE", format!("{}: {error}", root.join(rel).display()))
         })?;
         let items: Vec<Value> = entries
@@ -408,10 +452,23 @@ impl Host {
                     "name": entry.name,
                     "path": entry.path,
                     "dir": entry.is_dir,
+                    "modified": entry.modified,
+                    "created": entry.created,
                 })
             })
             .collect();
         Ok(json!({ "entries": items }))
+    }
+
+    /// Настройки дерева из предпочтений: сортировка и исключения (§4.6).
+    fn tree_options(&self, show_hidden: bool) -> mtx_search::TreeOptions {
+        let prefs = self.prefs.borrow();
+        mtx_search::TreeOptions {
+            show_hidden,
+            sort_by: mtx_search::SortBy::parse(prefs.file_sort_by.as_deref().unwrap_or("title")),
+            sort_desc: prefs.file_sort_order.as_deref() == Some("desc"),
+            exclusions: prefs.tree_exclusions.clone().unwrap_or_default(),
+        }
     }
 
     /// Диалог выбора папки проекта (§4.6): корень и его первый уровень.
@@ -420,7 +477,8 @@ impl Host {
             return Reply::err(0, "CANCELLED", "диалог закрыт без выбора");
         };
         *self.project.borrow_mut() = Some(root.clone());
-        let mut payload = match Self::entries(&root, "", false) {
+        let options = self.tree_options(false);
+        let mut payload = match Self::entries(&root, "", &options) {
             Ok(payload) => payload,
             Err(reply) => return reply,
         };
@@ -429,13 +487,28 @@ impl Host {
     }
 
     /// Содержимое одного каталога: дерево раскрывается по уровням.
-    fn project_tree(&self, root: &str, rel: &str, show_hidden: bool) -> Reply {
+    fn project_tree(
+        &self,
+        root: &str,
+        rel: &str,
+        show_hidden: bool,
+        sort_by: &str,
+        sort_desc: bool,
+        exclusions: &[String],
+    ) -> Reply {
         let root = PathBuf::from(root);
         if !root.is_dir() {
             return Reply::err(0, "PROJECT", format!("не каталог: {}", root.display()));
         }
         *self.project.borrow_mut() = Some(root.clone());
-        match Self::entries(&root, rel, show_hidden) {
+        // Параметры запроса важнее сохранённых: интерфейс присылает их сам.
+        let mut options = self.tree_options(show_hidden);
+        options.sort_by = mtx_search::SortBy::parse(sort_by);
+        options.sort_desc = sort_desc;
+        if !exclusions.is_empty() {
+            options.exclusions = exclusions.to_vec();
+        }
+        match Self::entries(&root, rel, &options) {
             Ok(payload) => Reply::ok(0, payload),
             Err(reply) => reply,
         }
@@ -606,6 +679,14 @@ impl Host {
                         "defaultOpenMode": prefs.default_open_mode,
                         "autoSave": prefs.auto_save,
                         "autoSaveDelay": prefs.auto_save_delay,
+                        "fileSortBy": prefs.file_sort_by,
+                        "fileSortOrder": prefs.file_sort_order,
+                        "treePathExcludePatterns": prefs.tree_exclusions,
+                        "openedFilesInSidebar": prefs.opened_files_in_sidebar,
+                        "autoRevealInSidebar": prefs.auto_reveal_in_sidebar,
+                        "tocPosition": prefs.toc_position,
+                        "wordWrapInToc": prefs.word_wrap_in_toc,
+                        "treeShowHidden": prefs.tree_show_hidden,
                     }),
                 )
             }
@@ -618,6 +699,14 @@ impl Host {
                 default_open_mode,
                 auto_save,
                 auto_save_delay,
+                file_sort_by,
+                file_sort_order,
+                tree_exclusions,
+                opened_files_in_sidebar,
+                auto_reveal_in_sidebar,
+                toc_position,
+                word_wrap_in_toc,
+                tree_show_hidden,
             } => {
                 let mut prefs = self.prefs.borrow_mut();
                 if theme.is_some() {
@@ -645,6 +734,36 @@ impl Host {
                 if auto_save_delay.is_some() {
                     prefs.auto_save_delay = auto_save_delay;
                 }
+                if let Some(sort) = file_sort_by {
+                    if matches!(sort.as_str(), "title" | "modified" | "created") {
+                        prefs.file_sort_by = Some(sort);
+                    }
+                }
+                if let Some(order) = file_sort_order {
+                    if matches!(order.as_str(), "asc" | "desc") {
+                        prefs.file_sort_order = Some(order);
+                    }
+                }
+                if let Some(patterns) = tree_exclusions {
+                    prefs.tree_exclusions = Some(patterns);
+                }
+                if opened_files_in_sidebar.is_some() {
+                    prefs.opened_files_in_sidebar = opened_files_in_sidebar;
+                }
+                if auto_reveal_in_sidebar.is_some() {
+                    prefs.auto_reveal_in_sidebar = auto_reveal_in_sidebar;
+                }
+                if let Some(side) = toc_position {
+                    if matches!(side.as_str(), "left" | "right") {
+                        prefs.toc_position = Some(side);
+                    }
+                }
+                if word_wrap_in_toc.is_some() {
+                    prefs.word_wrap_in_toc = word_wrap_in_toc;
+                }
+                if tree_show_hidden.is_some() {
+                    prefs.tree_show_hidden = tree_show_hidden;
+                }
                 crate::state::save(&prefs);
                 Reply::ok(id, json!({}))
             }
@@ -663,13 +782,29 @@ impl Host {
                 text,
                 source,
                 theme,
-            } => self.export_html(&text, source.as_deref(), theme.as_deref()),
+                plain,
+            } => self.export_html(&text, source.as_deref(), theme.as_deref(), plain),
+            Kind::PdfExport { text, source, theme } => {
+                self.export_pdf(&text, source.as_deref(), theme.as_deref())
+            }
+            Kind::Print => self.print_dialog(),
             Kind::ProjectOpen => self.project_open(),
             Kind::ProjectTree {
                 root,
                 path,
                 show_hidden,
-            } => self.project_tree(&root, &path, show_hidden),
+                sort_by,
+                sort_desc,
+                exclusions,
+            } => self.project_tree(&root, &path, show_hidden, &sort_by, sort_desc, &exclusions),
+            Kind::FileCreate { path } => match files::create_file(Path::new(&path)) {
+                Ok(()) => Reply::ok(id, json!({ "path": path })),
+                Err(error) => Reply::err(id, error.code, error.message),
+            },
+            Kind::FileCreateDir { path } => match files::create_dir(Path::new(&path)) {
+                Ok(()) => Reply::ok(id, json!({ "path": path })),
+                Err(error) => Reply::err(id, error.code, error.message),
+            },
             Kind::ProjectFiles { root, limit } => self.project_files(&root, limit),
             Kind::SearchStart {
                 root,

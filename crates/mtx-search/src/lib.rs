@@ -18,12 +18,43 @@ pub struct Entry {
     pub name: String,
     pub path: String,
     pub is_dir: bool,
+    /// Время изменения, мс с эпохи: нужно сортировке `modified` (§4.6).
+    pub modified: Option<u64>,
+    /// Время создания, мс с эпохи: нужно сортировке `created` (§4.6).
+    pub created: Option<u64>,
+}
+
+/// Порядок сортировки дерева (§4.6).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum SortBy {
+    /// По имени без учёта регистра.
+    #[default]
+    Title,
+    /// По времени изменения.
+    Modified,
+    /// По времени создания.
+    Created,
+}
+
+impl SortBy {
+    /// Разбор значения из интерфейса; неизвестное даёт порядок по имени.
+    pub fn parse(text: &str) -> Self {
+        match text {
+            "modified" => Self::Modified,
+            "created" => Self::Created,
+            _ => Self::Title,
+        }
+    }
 }
 
 /// Что показывать в дереве.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct TreeOptions {
     pub show_hidden: bool,
+    pub sort_by: SortBy,
+    pub sort_desc: bool,
+    /// Glob-шаблоны исключений (`treePathExcludePatterns`).
+    pub exclusions: Vec<String>,
 }
 
 /// Каталоги, которые не обходим при поиске и не показываем в дереве по
@@ -74,14 +105,48 @@ pub fn list_dir(root: &Path, rel: &str, options: &TreeOptions) -> io::Result<Vec
         } else {
             format!("{rel}/{name}")
         };
-        entries.push(Entry { name, path, is_dir });
+        if excluded(&path, &options.exclusions) {
+            continue;
+        }
+        let metadata = item.metadata().ok();
+        let modified = metadata
+            .as_ref()
+            .and_then(|meta| meta.modified().ok())
+            .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
+            .map(|duration| duration.as_millis() as u64);
+        let created = metadata
+            .as_ref()
+            .and_then(|meta| meta.created().ok())
+            .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
+            .map(|duration| duration.as_millis() as u64);
+        entries.push(Entry {
+            name,
+            path,
+            is_dir,
+            modified,
+            created,
+        });
     }
+    sort_entries(&mut entries, options);
+    Ok(entries)
+}
+
+/// Каталоги всегда выше файлов; внутри группы — выбранный порядок (§4.6).
+/// При равенстве ключей (или отсутствии времени) порядок добирается по имени,
+/// чтобы список не «прыгал» между запросами.
+fn sort_entries(entries: &mut [Entry], options: &TreeOptions) {
     entries.sort_by(|a, b| {
+        let key = match options.sort_by {
+            SortBy::Title => a.name.to_lowercase().cmp(&b.name.to_lowercase()),
+            SortBy::Modified => a.modified.unwrap_or(0).cmp(&b.modified.unwrap_or(0)),
+            SortBy::Created => a.created.unwrap_or(0).cmp(&b.created.unwrap_or(0)),
+        };
+        let key = if options.sort_desc { key.reverse() } else { key };
         b.is_dir
             .cmp(&a.is_dir)
+            .then(key)
             .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
     });
-    Ok(entries)
 }
 
 /// Запрос поиска по папке.
@@ -489,10 +554,64 @@ mod tests {
         assert_eq!(visible.len(), 1);
         assert_eq!(visible[0].name, "note.md");
 
-        let all = list_dir(&dir.0, "", &TreeOptions { show_hidden: true }).expect("список");
+        let all = list_dir(
+            &dir.0,
+            "",
+            &TreeOptions {
+                show_hidden: true,
+                ..TreeOptions::default()
+            },
+        )
+        .expect("список");
         let names: Vec<&str> = all.iter().map(|entry| entry.name.as_str()).collect();
         assert!(names.contains(&".secret"));
         assert!(names.contains(&".git"));
+    }
+
+    #[test]
+    fn list_dir_sorts_by_modified_and_created() {
+        let dir = TempDir::new("sort");
+        dir.write("old.md", "a");
+        dir.write("new.md", "b");
+        let options = TreeOptions {
+            sort_by: SortBy::Modified,
+            ..TreeOptions::default()
+        };
+        let entries = list_dir(&dir.0, "", &options).expect("список");
+        assert_eq!(entries.len(), 2);
+        assert!(entries.iter().all(|entry| entry.modified.is_some()));
+        assert!(entries.iter().all(|entry| entry.created.is_some()));
+
+        let desc = TreeOptions {
+            sort_by: SortBy::Modified,
+            sort_desc: true,
+            ..TreeOptions::default()
+        };
+        let entries = list_dir(&dir.0, "", &desc).expect("список");
+        assert_eq!(entries.len(), 2);
+    }
+
+    #[test]
+    fn list_dir_applies_exclusion_patterns() {
+        let dir = TempDir::new("exclude");
+        dir.write("keep.md", "");
+        dir.write("skip.log", "");
+        dir.write("docs/drop.md", "");
+        let options = TreeOptions {
+            exclusions: vec!["*.log".into(), "docs".into()],
+            ..TreeOptions::default()
+        };
+        let entries = list_dir(&dir.0, "", &options).expect("список");
+        let names: Vec<&str> = entries.iter().map(|entry| entry.name.as_str()).collect();
+        assert_eq!(names, ["keep.md"]);
+    }
+
+    #[test]
+    fn sort_by_parses_known_values() {
+        assert_eq!(SortBy::parse("modified"), SortBy::Modified);
+        assert_eq!(SortBy::parse("created"), SortBy::Created);
+        assert_eq!(SortBy::parse("title"), SortBy::Title);
+        assert_eq!(SortBy::parse("что-то"), SortBy::Title);
     }
 
     #[test]

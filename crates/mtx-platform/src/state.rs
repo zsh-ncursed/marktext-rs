@@ -21,6 +21,22 @@ pub struct Prefs {
     pub auto_save: Option<bool>,
     /// Задержка автосохранения в миллисекундах (по умолчанию 5000).
     pub auto_save_delay: Option<u32>,
+    /// Порядок сортировки дерева (§4.6): `title` | `modified` | `created`.
+    pub file_sort_by: Option<String>,
+    /// Направление сортировки дерева: `asc` | `desc`.
+    pub file_sort_order: Option<String>,
+    /// Glob-шаблоны исключений дерева (`treePathExcludePatterns`).
+    pub tree_exclusions: Option<Vec<String>>,
+    /// Показывать открытые файлы в дереве (`openedFilesInSidebar`).
+    pub opened_files_in_sidebar: Option<bool>,
+    /// Раскрывать дерево до активного файла (`autoRevealInSidebar`).
+    pub auto_reveal_in_sidebar: Option<bool>,
+    /// Сторона панели оглавления: `left` | `right` (`tocPosition`).
+    pub toc_position: Option<String>,
+    /// Переносить длинные строки оглавления (`wordWrapInToc`).
+    pub word_wrap_in_toc: Option<bool>,
+    /// Показывать скрытые файлы в дереве.
+    pub tree_show_hidden: Option<bool>,
 }
 
 impl Prefs {
@@ -53,6 +69,36 @@ impl Prefs {
             .and_then(Value::as_u64)
             .filter(|delay| (500..=600_000).contains(delay))
             .map(|delay| delay as u32);
+        let file_sort_by = value
+            .get("fileSortBy")
+            .and_then(Value::as_str)
+            .filter(|sort| matches!(*sort, "title" | "modified" | "created"))
+            .map(str::to_owned);
+        let file_sort_order = value
+            .get("fileSortOrder")
+            .and_then(Value::as_str)
+            .filter(|order| matches!(*order, "asc" | "desc"))
+            .map(str::to_owned);
+        let tree_exclusions = value
+            .get("treePathExcludePatterns")
+            .and_then(Value::as_array)
+            .map(|items| {
+                items
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .filter(|pattern| !pattern.is_empty())
+                    .map(str::to_owned)
+                    .collect::<Vec<String>>()
+            });
+        let opened_files_in_sidebar = value.get("openedFilesInSidebar").and_then(Value::as_bool);
+        let auto_reveal_in_sidebar = value.get("autoRevealInSidebar").and_then(Value::as_bool);
+        let toc_position = value
+            .get("tocPosition")
+            .and_then(Value::as_str)
+            .filter(|side| matches!(*side, "left" | "right"))
+            .map(str::to_owned);
+        let word_wrap_in_toc = value.get("wordWrapInToc").and_then(Value::as_bool);
+        let tree_show_hidden = value.get("treeShowHidden").and_then(Value::as_bool);
         Self {
             theme,
             tabs,
@@ -62,6 +108,14 @@ impl Prefs {
             default_open_mode,
             auto_save,
             auto_save_delay,
+            file_sort_by,
+            file_sort_order,
+            tree_exclusions,
+            opened_files_in_sidebar,
+            auto_reveal_in_sidebar,
+            toc_position,
+            word_wrap_in_toc,
+            tree_show_hidden,
         }
     }
 
@@ -75,6 +129,14 @@ impl Prefs {
             "defaultOpenMode": self.default_open_mode,
             "autoSave": self.auto_save,
             "autoSaveDelay": self.auto_save_delay,
+            "fileSortBy": self.file_sort_by,
+            "fileSortOrder": self.file_sort_order,
+            "treePathExcludePatterns": self.tree_exclusions,
+            "openedFilesInSidebar": self.opened_files_in_sidebar,
+            "autoRevealInSidebar": self.auto_reveal_in_sidebar,
+            "tocPosition": self.toc_position,
+            "wordWrapInToc": self.word_wrap_in_toc,
+            "treeShowHidden": self.tree_show_hidden,
         })
         .to_string()
     }
@@ -117,6 +179,14 @@ mod tests {
             default_open_mode: Some("read".into()),
             auto_save: Some(true),
             auto_save_delay: Some(5000),
+            file_sort_by: Some("modified".into()),
+            file_sort_order: Some("desc".into()),
+            tree_exclusions: Some(vec!["*.log".into(), "dist".into()]),
+            opened_files_in_sidebar: Some(true),
+            auto_reveal_in_sidebar: Some(false),
+            toc_position: Some("right".into()),
+            word_wrap_in_toc: Some(true),
+            tree_show_hidden: Some(true),
         };
         assert_eq!(Prefs::parse(&prefs.to_json()), prefs);
     }
@@ -139,6 +209,27 @@ mod tests {
             Prefs::parse(r#"{"defaultOpenMode":true}"#).default_open_mode,
             None
         );
+    }
+
+    #[test]
+    fn tree_prefs_accept_only_known_values() {
+        let prefs = Prefs::parse(
+            r#"{"fileSortBy":"size","fileSortOrder":"up","tocPosition":"top",
+                "treePathExcludePatterns":["*.log","",42,"dist"],
+                "openedFilesInSidebar":true,"autoRevealInSidebar":"да",
+                "wordWrapInToc":false,"treeShowHidden":true}"#,
+        );
+        assert_eq!(prefs.file_sort_by, None);
+        assert_eq!(prefs.file_sort_order, None);
+        assert_eq!(prefs.toc_position, None);
+        assert_eq!(
+            prefs.tree_exclusions,
+            Some(vec!["*.log".to_string(), "dist".to_string()])
+        );
+        assert_eq!(prefs.opened_files_in_sidebar, Some(true));
+        assert_eq!(prefs.auto_reveal_in_sidebar, None);
+        assert_eq!(prefs.word_wrap_in_toc, Some(false));
+        assert_eq!(prefs.tree_show_hidden, Some(true));
     }
 
     #[test]

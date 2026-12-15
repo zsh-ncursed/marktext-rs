@@ -80,6 +80,8 @@ pub const GROUPS: &[Group] = &[
                 "Экспорт в HTML…",
                 Some((CTRL_SHIFT, Code::KeyE)),
             ),
+            cmd("export.pdf", "Экспорт в PDF…", None),
+            cmd("file.print", "Печать…", None),
             None,
             cmd(
                 "tabs.close",

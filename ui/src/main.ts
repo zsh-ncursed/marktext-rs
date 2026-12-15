@@ -860,11 +860,37 @@ function boot(): void {
   /**
    * Экспорт в самостоятельный HTML (§4.8). Ядро разбирает текст, спрашивает
    * путь и пишет страницу; тема берётся из текущего оформления окна.
+   * `plain` — вариант без стилизации.
    */
-  const exportHtml = async (): Promise<void> => {
+  const exportHtml = async (plain: boolean): Promise<void> => {
     if (!active) return
     const theme = document.documentElement.dataset.theme ?? 'auto'
     const reply = await send('export.html', {
+      text: active.state.doc.toString(),
+      source: active.path,
+      theme,
+      plain
+    })
+    if (reply.error) {
+      if (reply.error.code !== 'CANCELLED') showStatus(describe(reply))
+      return
+    }
+    const path = String(reply.ok?.path ?? '')
+    showStatus(`экспортировано: ${basename(path)}`)
+  }
+
+  /** Системный диалог печати (§7.12): ядро печатает текущую страницу окна. */
+  const printDocument = async (): Promise<void> => {
+    if (!active) return
+    const reply = await send('print.dialog')
+    if (reply.error && reply.error.code !== 'CANCELLED') showStatus(describe(reply))
+  }
+
+  /** Экспорт в PDF (§4.8): ядро печатает страницу WebKit в выбранный файл. */
+  const exportPdf = async (): Promise<void> => {
+    if (!active) return
+    const theme = document.documentElement.dataset.theme ?? 'auto'
+    const reply = await send('export.pdf', {
       text: active.state.doc.toString(),
       source: active.path,
       theme
@@ -2063,7 +2089,9 @@ function boot(): void {
       case 'file.save': void saveActive(false); break
       case 'file.saveAs': void saveActive(true); break
       case 'file.saveAll': void saveAll(); break
-      case 'export.html': void exportHtml(); break
+      case 'export.html': void exportHtml(false); break
+      case 'export.pdf': void exportPdf(); break
+      case 'file.print': void printDocument(); break
       case 'app.closeRequested': void requestCloseWindow(); break
       case 'app.quit': void requestCloseWindow(); break
       case 'edit.undo': undo(editor.view); editor.view.focus(); break

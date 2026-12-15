@@ -126,6 +126,43 @@ pub fn rename(path: &Path, name: &str) -> Result<PathBuf, FileError> {
     Ok(target)
 }
 
+/// Создаёт пустой файл, не перезаписывая существующий (§4.6).
+pub fn create_file(path: &Path) -> Result<(), FileError> {
+    if path.exists() {
+        return Err(FileError::new(
+            "EXISTS",
+            format!("{} уже существует", path.display()),
+        ));
+    }
+    let Some(parent) = path.parent() else {
+        return Err(FileError::new("BAD_NAME", "у пути нет каталога"));
+    };
+    if !parent.is_dir() {
+        return Err(FileError::new(
+            "NOT_DIR",
+            format!("{} не каталог", parent.display()),
+        ));
+    }
+    fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(path)
+        .map(|_| ())
+        .map_err(|error| FileError::new("FS_CREATE", format!("{}: {error}", path.display())))
+}
+
+/// Создаёт каталог, не затирая существующий (§4.6).
+pub fn create_dir(path: &Path) -> Result<(), FileError> {
+    if path.exists() {
+        return Err(FileError::new(
+            "EXISTS",
+            format!("{} уже существует", path.display()),
+        ));
+    }
+    fs::create_dir(path)
+        .map_err(|error| FileError::new("FS_CREATE", format!("{}: {error}", path.display())))
+}
+
 /// Удаляет файл в корзину (FR-FILE-6). На Linux — через `gio trash`, чтобы
 /// файл можно было восстановить; если `gio` недоступен, возвращает ошибку,
 /// а не удаляет безвозвратно.
@@ -336,6 +373,26 @@ mod tests {
         let mode = fs::metadata(&path).expect("meta").permissions().mode() & 0o777;
         assert_eq!(mode, 0o600);
         let _ = fs::remove_file(&path);
+    }
+
+    #[test]
+    fn create_file_and_dir_refuse_existing() {
+        let dir = scratch("create");
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).expect("каталог теста");
+        let file = dir.join("new.md");
+        create_file(&file).expect("файл создан");
+        assert!(file.is_file());
+        assert_eq!(create_file(&file).expect_err("повтор").code, "EXISTS");
+
+        let sub = dir.join("sub");
+        create_dir(&sub).expect("каталог создан");
+        assert!(sub.is_dir());
+        assert_eq!(create_dir(&sub).expect_err("повтор").code, "EXISTS");
+
+        let missing = dir.join("nope").join("a.md");
+        assert_eq!(create_file(&missing).expect_err("нет каталога").code, "NOT_DIR");
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]

@@ -1600,6 +1600,7 @@ dependencies = [
  "muda",
  "serde_json",
  "tao",
+ "webkit2gtk",
  "wry",
 ]
 
