@@ -1565,6 +1565,7 @@ dependencies = [
 name = "mtx-export"
 version = "0.1.6"
 dependencies = [
+ "base64",
  "mtx-markdown",
 ]
 

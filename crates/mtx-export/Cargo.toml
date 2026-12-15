@@ -7,3 +7,4 @@ publish = false
 
 [dependencies]
 mtx-markdown = { path = "../mtx-markdown" }
+base64 = "0.23"

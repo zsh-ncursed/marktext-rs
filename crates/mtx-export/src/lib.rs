@@ -1,8 +1,12 @@
 //! Экспорт документа в самостоятельные форматы (§4.8, приложение C).
 //!
-//! Пока только HTML: страница со встроенными стилями, без внешних файлов —
-//! такой файл открывается в браузере с диска и печатается как есть.
-//! PDF и pandoc-форматы добавляются сюда же.
+//! HTML: страница со встроенными стилями и локальными картинками как
+//! data:URI — без внешних файлов такой файл открывается в браузере с диска
+//! и печатается как есть. PDF и pandoc-форматы добавляются сюда же.
+
+use std::path::{Path, PathBuf};
+
+use base64::Engine;
 
 /// Тема экспортируемой страницы.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -172,9 +176,79 @@ pub fn document_title(heading: Option<&str>, source: Option<&str>) -> String {
     name.strip_suffix(".html").unwrap_or(&name).to_owned()
 }
 
+/// MIME картинки по расширению файла; неизвестное — октетный поток.
+fn mime_for(extension: Option<&str>) -> &'static str {
+    match extension {
+        Some("png") => "image/png",
+        Some("jpg") | Some("jpeg") => "image/jpeg",
+        Some("gif") => "image/gif",
+        Some("svg") => "image/svg+xml",
+        Some("webp") => "image/webp",
+        Some("bmp") => "image/bmp",
+        Some("ico") => "image/x-icon",
+        Some("avif") => "image/avif",
+        _ => "application/octet-stream",
+    }
+}
+
+/// Локальную ссылку на картинку превращает в `data:`-URI поверх `base`.
+/// Ссылки, которых нет на диске, и URL (http/https/data) не трогаем:
+/// экспорт не падает из-за битой картинки — она остаётся как есть.
+fn data_uri(base: &Path, src: &str) -> Option<String> {
+    if src.starts_with("data:") || src.starts_with("http://") || src.starts_with("https://") {
+        return None;
+    }
+    let path = if Path::new(src).is_absolute() {
+        PathBuf::from(src)
+    } else {
+        base.join(src)
+    };
+    let bytes = std::fs::read(&path).ok()?;
+    let mime = mime_for(path.extension().and_then(|extension| extension.to_str()));
+    let encoded = base64::engine::general_purpose::STANDARD.encode(bytes);
+    Some(format!("data:{mime};base64,{encoded}"))
+}
+
+/// Заменяет относительные `src` в `<img>` на data:URI (styled HTML, §4.8):
+/// страница несёт картинки с собой. Разбор простой — только теги, которые
+/// генерирует ядро (двойные кавычки в `src`, без URL-кодирования пути).
+fn embed_images(body: &str, base: &Path) -> String {
+    let mut out = String::with_capacity(body.len());
+    let mut rest = body;
+    while let Some(img_at) = rest.find("<img") {
+        let tag_end = rest[img_at..]
+            .find('>')
+            .map(|len| img_at + len)
+            .unwrap_or(rest.len().saturating_sub(1));
+        out.push_str(&rest[..img_at]);
+        let tag = &rest[img_at..=tag_end];
+        let mut replacement = None;
+        if let Some(src_at) = tag.find("src=\"") {
+            let value_start = src_at + "src=\"".len();
+            if let Some(value_len) = tag[value_start..].find('"') {
+                let src = tag[value_start..value_start + value_len].replace("&amp;", "&");
+                if let Some(uri) = data_uri(base, &src) {
+                    replacement = Some(format!(
+                        "{}src=\"{}\"{}",
+                        &tag[..src_at],
+                        uri,
+                        &tag[value_start + value_len..]
+                    ));
+                }
+            }
+        }
+        out.push_str(replacement.as_deref().unwrap_or(tag));
+        rest = &rest[tag_end.saturating_add(1)..];
+    }
+    // Хвост после последнего `<img>` (в т.ч. весь текст, если картинок нет).
+    out.push_str(rest);
+    out
+}
+
 /// Готовая страница по тексту документа: разбирает ядро (`mtx-markdown`),
 /// оформляет этот модуль. `source` — путь к `.md`, из него берётся имя, если
-/// в документе нет заголовка. `plain` — вариант без стилей.
+/// в документе нет заголовка, и каталог для встраивания локальных картинок.
+/// `plain` — вариант без стилей (картинки остаются путями).
 pub fn export(markdown: &str, source: Option<&str>, theme: Theme, plain: bool) -> String {
     let mut options = mtx_markdown::ParseOptions::marktext();
     // Подсветка нужна только странице: классы syntect плюс CSS из `styles`.
@@ -184,10 +258,20 @@ pub fn export(markdown: &str, source: Option<&str>, theme: Theme, plain: bool) -
         .headings
         .first()
         .map(|heading| heading.text.as_str());
-    if plain {
-        html_plain(&document_title(heading, source), &document.html)
+    // Локальные картинки встраиваем только в styled-вариант и когда известен
+    // каталог документа; иначе (без `source`, plain) тело идёт как есть.
+    let body = if plain {
+        document.html.clone()
     } else {
-        html_page(&document_title(heading, source), &document.html, theme)
+        match source.and_then(|source| Path::new(source).parent()) {
+            Some(parent) => embed_images(&document.html, parent),
+            None => document.html.clone(),
+        }
+    };
+    if plain {
+        html_plain(&document_title(heading, source), &body)
+    } else {
+        html_page(&document_title(heading, source), &body, theme)
     }
 }
 
@@ -342,5 +426,73 @@ mod tests {
         assert!(!page.contains("syntax-highlighting"));
         assert!(!page.contains("<link"));
         assert!(!page.contains("<script"));
+    }
+
+    /// Каталог для теста с картинками: уникальный, чтобы не конфликтовать
+    /// с параллельными тестами; /tmp и так очищается при перезагрузке.
+    fn img_dir(tag: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("mtx-export-{tag}-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("временный каталог картинок");
+        dir
+    }
+
+    #[test]
+    fn embed_images_inlines_local_files() {
+        let dir = img_dir("images");
+        std::fs::write(dir.join("pic.png"), &[0x89, b'P', b'N', b'G', 1, 2, 3])
+            .expect("миниатюрный png");
+        let body = r#"<p><img src="pic.png" alt="a"></p>"#;
+        let out = embed_images(body, &dir);
+        assert!(
+            out.starts_with(r#"<p><img src="data:image/png;base64,"#),
+            "локальная картинка встраивается как data:URI: {out}"
+        );
+        assert!(!out.contains("pic.png"));
+        assert!(out.ends_with(r#"" alt="a"></p>"#), "альт и хвост тега сохраняются");
+    }
+
+    #[test]
+    fn embed_images_leaves_urls_and_missing_alone() {
+        let dir = img_dir("urls");
+        let body = "<img src=\"https://x.test/a.png\"><img src=\"miss.png\"><p>текст<img src=\"pic.png\" width=\"10\"></p>";
+        // На диске только pic.png.
+        std::fs::write(dir.join("pic.png"), b"abc").expect("мини-картинка");
+        let out = embed_images(body, &dir);
+        assert!(out.contains("src=\"https://x.test/a.png\""), "http остаётся как есть");
+        assert!(out.contains("src=\"miss.png\""), "отсутствующий файл не ломает экспорт");
+        assert!(out.contains("data:image/png;base64,"), "существующий встраивается");
+        assert!(out.contains("width=\"10\""), "прочие атрибуты не теряются");
+        assert!(!out.contains("pic.png\" width"), "встроенная ссылка заменена");
+    }
+
+    #[test]
+    fn export_embeds_images_next_to_document() {
+        let dir = img_dir("doc");
+        std::fs::write(dir.join("foto.jpg"), [0xff, 0xd8, 0xff, 1, 2, 3]).expect("mini jpeg");
+        let source = dir.join("note.md");
+        let markdown = "# Введение\n\n![снимок](foto.jpg)\n";
+        let page = export(markdown, Some(source.to_str().unwrap()), Theme::Auto, false);
+        assert!(page.contains("data:image/jpeg;base64,"), "jpg встроен");
+        assert!(!page.contains("foto.jpg"), "относительный путь заменён");
+        // Абсолютная ссылка на файл тоже встраивается.
+        let markdown = format!("# Введение\n\n![абс]({})\n", dir.join("foto.jpg").display());
+        let page = export(&markdown, Some(source.to_str().unwrap()), Theme::Auto, false);
+        assert!(page.contains("data:image/jpeg;base64,"));
+    }
+
+    #[test]
+    fn export_plain_and_without_source_leave_images_as_is() {
+        let dir = img_dir("plain");
+        std::fs::write(dir.join("pic.png"), b"abc").expect("мини-картинка");
+        let markdown = "![a](pic.png)\n";
+        let source = dir.join("note.md");
+        // Без `source` каталог неизвестен — ничего не встраиваем.
+        let page = export(markdown, None, Theme::Auto, false);
+        assert!(page.contains("pic.png"));
+        assert!(!page.contains("data:image"));
+        // Plain — картинки остаются путями.
+        let page = export(markdown, Some(source.to_str().unwrap()), Theme::Auto, true);
+        assert!(page.contains("pic.png"));
+        assert!(!page.contains("data:image"));
     }
 }
