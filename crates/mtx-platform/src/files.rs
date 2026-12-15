@@ -391,7 +391,10 @@ mod tests {
         assert_eq!(create_dir(&sub).expect_err("повтор").code, "EXISTS");
 
         let missing = dir.join("nope").join("a.md");
-        assert_eq!(create_file(&missing).expect_err("нет каталога").code, "NOT_DIR");
+        assert_eq!(
+            create_file(&missing).expect_err("нет каталога").code,
+            "NOT_DIR"
+        );
         let _ = fs::remove_dir_all(&dir);
     }
 

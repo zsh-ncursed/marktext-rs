@@ -141,7 +141,11 @@ fn sort_entries(entries: &mut [Entry], options: &TreeOptions) {
             SortBy::Modified => a.modified.unwrap_or(0).cmp(&b.modified.unwrap_or(0)),
             SortBy::Created => a.created.unwrap_or(0).cmp(&b.created.unwrap_or(0)),
         };
-        let key = if options.sort_desc { key.reverse() } else { key };
+        let key = if options.sort_desc {
+            key.reverse()
+        } else {
+            key
+        };
         b.is_dir
             .cmp(&a.is_dir)
             .then(key)

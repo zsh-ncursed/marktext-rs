@@ -787,7 +787,10 @@ impl Host {
                     prefs.tree_show_hidden = tree_show_hidden;
                 }
                 if let Some(language) = language {
-                    if crate::locales::LANGUAGES.iter().any(|(code, _)| *code == language) {
+                    if crate::locales::LANGUAGES
+                        .iter()
+                        .any(|(code, _)| *code == language)
+                    {
                         prefs.language = Some(language);
                     }
                 }
@@ -888,7 +891,9 @@ impl Host {
                 // ui.locale без языка отдаёт каталог текущей локали — UI узнаёт
                 // её и сам решает, менять ли тексты.
                 let current = crate::locales::normalize(self.prefs.borrow().language.as_deref());
-                let requested = language.as_deref().map(|code| crate::locales::normalize(Some(code)));
+                let requested = language
+                    .as_deref()
+                    .map(|code| crate::locales::normalize(Some(code)));
                 let language = requested.unwrap_or(current);
                 let strings = crate::locales::ui_catalog(language);
                 Reply::ok(id, json!({ "language": language, "strings": strings }))

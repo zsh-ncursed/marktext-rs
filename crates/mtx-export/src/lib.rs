@@ -448,7 +448,10 @@ mod tests {
             "локальная картинка встраивается как data:URI: {out}"
         );
         assert!(!out.contains("pic.png"));
-        assert!(out.ends_with(r#"" alt="a"></p>"#), "альт и хвост тега сохраняются");
+        assert!(
+            out.ends_with(r#"" alt="a"></p>"#),
+            "альт и хвост тега сохраняются"
+        );
     }
 
     #[test]
@@ -458,11 +461,23 @@ mod tests {
         // На диске только pic.png.
         std::fs::write(dir.join("pic.png"), b"abc").expect("мини-картинка");
         let out = embed_images(body, &dir);
-        assert!(out.contains("src=\"https://x.test/a.png\""), "http остаётся как есть");
-        assert!(out.contains("src=\"miss.png\""), "отсутствующий файл не ломает экспорт");
-        assert!(out.contains("data:image/png;base64,"), "существующий встраивается");
+        assert!(
+            out.contains("src=\"https://x.test/a.png\""),
+            "http остаётся как есть"
+        );
+        assert!(
+            out.contains("src=\"miss.png\""),
+            "отсутствующий файл не ломает экспорт"
+        );
+        assert!(
+            out.contains("data:image/png;base64,"),
+            "существующий встраивается"
+        );
         assert!(out.contains("width=\"10\""), "прочие атрибуты не теряются");
-        assert!(!out.contains("pic.png\" width"), "встроенная ссылка заменена");
+        assert!(
+            !out.contains("pic.png\" width"),
+            "встроенная ссылка заменена"
+        );
     }
 
     #[test]
@@ -476,7 +491,12 @@ mod tests {
         assert!(!page.contains("foto.jpg"), "относительный путь заменён");
         // Абсолютная ссылка на файл тоже встраивается.
         let markdown = format!("# Введение\n\n![абс]({})\n", dir.join("foto.jpg").display());
-        let page = export(&markdown, Some(source.to_str().unwrap()), Theme::Auto, false);
+        let page = export(
+            &markdown,
+            Some(source.to_str().unwrap()),
+            Theme::Auto,
+            false,
+        );
         assert!(page.contains("data:image/jpeg;base64,"));
     }
 

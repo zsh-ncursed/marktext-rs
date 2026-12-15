@@ -60,7 +60,12 @@ pub fn get_or(locale: &str, key: &str, fallback: &str) -> String {
         .tables
         .get(locale)
         .and_then(|table| table.get(key).cloned())
-        .or_else(|| catalog.tables.get("en").and_then(|table| table.get(key).cloned()))
+        .or_else(|| {
+            catalog
+                .tables
+                .get("en")
+                .and_then(|table| table.get(key).cloned())
+        })
         .unwrap_or_else(|| fallback.to_owned())
 }
 
@@ -74,17 +79,12 @@ pub fn get(locale: &str, key: &str) -> String {
 pub fn ui_catalog(locale: &str) -> serde_json::Value {
     let catalog = catalog();
     let fallback = catalog.tables.get("en").expect("en в каталоге");
-    let table = catalog
-        .tables
-        .get(locale)
-        .unwrap_or(fallback);
+    let table = catalog.tables.get(locale).unwrap_or(fallback);
     let object: Vec<(String, Value)> = catalog
         .keys
         .iter()
         .filter_map(|key| {
-            let text = table
-                .get(key)
-                .or_else(|| fallback.get(key))?;
+            let text = table.get(key).or_else(|| fallback.get(key))?;
             Some((key.clone(), Value::String(text.clone())))
         })
         .collect();

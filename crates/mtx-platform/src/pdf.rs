@@ -103,9 +103,11 @@ extern "C" fn on_file_printer(
             return 0;
         }
         let inst = backend as *const GTypeInstance;
-        let type_name = inst.as_ref().and_then(|i| i.g_class.as_ref()).map(
-            |class| CStr::from_ptr(g_type_name(class.g_type)).to_string_lossy().into_owned(),
-        );
+        let type_name = inst.as_ref().and_then(|i| i.g_class.as_ref()).map(|class| {
+            CStr::from_ptr(g_type_name(class.g_type))
+                .to_string_lossy()
+                .into_owned()
+        });
         let is_file = type_name.as_deref() == Some("GtkPrintBackendFile")
             || type_name.as_deref() == Some("GtkPrintBackendFileBuiltin");
         if !is_file {
@@ -143,7 +145,12 @@ fn file_printer_name() -> Option<String> {
         *slot = None;
     }
     unsafe {
-        gtk_enumerate_printers(on_file_printer, std::ptr::null_mut(), std::ptr::null_mut(), 1);
+        gtk_enumerate_printers(
+            on_file_printer,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            1,
+        );
     }
     FILE_PRINTER.lock().ok().and_then(|slot| slot.clone())
 }

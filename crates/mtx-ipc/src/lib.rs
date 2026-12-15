@@ -320,7 +320,9 @@ pub enum Kind {
     CommandsCatalog,
     /// Каталог локалей интерфейса (§4.11): UI запрашивает его при старте и
     /// при смене языка, чтобы применить тексты без перезапуска.
-    LocaleCatalog { language: Option<String> },
+    LocaleCatalog {
+        language: Option<String>,
+    },
     /// Выполнить команду по идентификатору. Палитра идёт тем же путём, что и
     /// меню: решение «ядро или интерфейс» принимает `Host::dispatch`.
     CommandRun {
@@ -424,15 +426,15 @@ fn flag(params: &Value, key: &str, default: bool) -> bool {
 
 /// Число со значением по умолчанию.
 fn number_or(params: &Value, key: &str, default: u64) -> u64 {
-    params
-        .get(key)
-        .and_then(Value::as_u64)
-        .unwrap_or(default)
+    params.get(key).and_then(Value::as_u64).unwrap_or(default)
 }
 
 /// Необязательное целое (миллиметры и т.п.): отсутствие/`null` дают `None`.
 fn optional_uint(params: &Value, key: &str) -> Option<u32> {
-    params.get(key).and_then(Value::as_u64).map(|value| value as u32)
+    params
+        .get(key)
+        .and_then(Value::as_u64)
+        .map(|value| value as u32)
 }
 
 /// Список строк: не-строки и мусор отбрасываются.
@@ -742,8 +744,7 @@ pub fn parse(raw: &str) -> Parsed {
                 root,
                 path: optional_text(&request.params, "path").unwrap_or_default(),
                 show_hidden: flag(&request.params, "showHidden", false),
-                sort_by: optional_text(&request.params, "sortBy")
-                    .unwrap_or_else(|| "title".into()),
+                sort_by: optional_text(&request.params, "sortBy").unwrap_or_else(|| "title".into()),
                 sort_desc: flag(&request.params, "sortDesc", false),
                 exclusions: strings(&request.params, "exclusions"),
             },
@@ -884,11 +885,17 @@ mod tests {
 
     #[test]
     fn parses_locale_catalog() {
-        let Parsed::Command(command) = parse(r#"{"id":5,"method":"ui.locale","params":{"language":"en"}}"#)
+        let Parsed::Command(command) =
+            parse(r#"{"id":5,"method":"ui.locale","params":{"language":"en"}}"#)
         else {
             panic!("ожидалась команда");
         };
-        assert_eq!(command.kind, Kind::LocaleCatalog { language: Some("en".into()) });
+        assert_eq!(
+            command.kind,
+            Kind::LocaleCatalog {
+                language: Some("en".into())
+            }
+        );
         let Parsed::Command(command) = parse(r#"{"id":6,"method":"ui.locale"}"#) else {
             panic!("ожидалась команда");
         };
@@ -1127,7 +1134,8 @@ mod tests {
 
     #[test]
     fn export_html_plain_flag_is_parsed() {
-        let command = command(r#"{"id":10,"method":"export.html","params":{"text":"x","plain":true}}"#);
+        let command =
+            command(r#"{"id":10,"method":"export.html","params":{"text":"x","plain":true}}"#);
         assert_eq!(
             command.kind,
             Kind::ExportHtml {
@@ -1185,9 +1193,7 @@ mod tests {
             }
         );
         // Без параметров диалога поля по умолчанию — `None`.
-        let minimal = command(
-            r##"{"id":14,"method":"export.pdf","params":{"text":"# a\n"}}"##,
-        );
+        let minimal = command(r##"{"id":14,"method":"export.pdf","params":{"text":"# a\n"}}"##);
         assert_eq!(
             minimal.kind,
             Kind::PdfExport {
