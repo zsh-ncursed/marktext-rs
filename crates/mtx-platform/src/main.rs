@@ -3,6 +3,7 @@
 mod commands;
 mod dialog;
 mod dnd;
+mod encoding;
 mod files;
 mod geometry;
 mod host;
@@ -11,6 +12,7 @@ mod ipc_link;
 mod menu;
 mod navigation;
 mod protocol;
+mod recent;
 mod session;
 mod single;
 mod state;

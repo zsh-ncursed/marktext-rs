@@ -81,21 +81,29 @@ impl Host {
                 continue;
             }
             self.register_document(path);
-            match files::read_text(path) {
-                Ok(text) => {
+            match files::read_document(path) {
+                Ok(decoded) => {
                     eprintln!(
-                        "[doc] открыт: {} ({} символов)",
+                        "[doc] открыт: {} ({} символов, {})",
                         path.display(),
-                        text.chars().count()
+                        decoded.text.chars().count(),
+                        decoded.encoding.name()
                     );
                     let path_text = path.display().to_string();
                     // Точку сброса получает только первый файл: остальные
                     // из той же пачки становятся обычными вкладками.
                     let event = match at {
                         Some(point) if index == 0 => {
-                            Event::document_dropped(&path_text, text, point)
+                            Event::document_dropped(&path_text, decoded.text, point)
                         }
-                        _ => Event::document_opened(&path_text, text, reason),
+                        _ => Event::document_opened_encoded(
+                            &path_text,
+                            decoded.text,
+                            reason,
+                            decoded.encoding.name(),
+                            decoded.line_ending.as_str(),
+                            decoded.bom,
+                        ),
                     };
                     self.push(&event);
                 }
@@ -291,15 +299,22 @@ impl Host {
     }
 
     /// Читает документ по пути: общий путь для диалога, дерева и quick open.
+    /// В ответе — кодировка, переводы строк и BOM, чтобы сохранить их при записи.
     fn read_document(&self, path: &Path) -> Reply {
-        match files::read_text(path) {
-            Ok(text) => {
+        match files::read_document(path) {
+            Ok(decoded) => {
                 mark("doc-opened");
                 self.register_document(path);
                 self.set_title_from(path);
                 Reply::ok(
                     0,
-                    json!({ "path": path.display().to_string(), "text": text }),
+                    json!({
+                        "path": path.display().to_string(),
+                        "text": decoded.text,
+                        "encoding": decoded.encoding.name(),
+                        "lineEnding": decoded.line_ending.as_str(),
+                        "bom": decoded.bom,
+                    }),
                 )
             }
             Err(error) => Reply::err(0, error.code, error.message),
@@ -307,12 +322,49 @@ impl Host {
     }
 
     fn write(&self, path: PathBuf, text: &str) -> Reply {
-        match files::write_atomic(&path, text) {
-            Ok(()) => {
+        self.write_with(&path, text, None, None, false)
+    }
+
+    /// Пишет документ в заданной кодировке и с заданными переводами строк (FR-FILE-4/5).
+    fn write_with(
+        &self,
+        path: &Path,
+        text: &str,
+        encoding: Option<&str>,
+        line_ending: Option<&str>,
+        bom: bool,
+    ) -> Reply {
+        let encoding = match encoding {
+            Some(name) => match crate::encoding::TextEncoding::from_name(name) {
+                Some(value) => value,
+                None => {
+                    return Reply::err(0, "BAD_ENCODING", format!("неизвестная кодировка: {name}"))
+                }
+            },
+            None => crate::encoding::TextEncoding::Utf8,
+        };
+        let ending = match line_ending {
+            Some(name) => match crate::encoding::LineEnding::from_str(name) {
+                Some(value) => value,
+                None => {
+                    return Reply::err(
+                        0,
+                        "BAD_LINE_ENDING",
+                        format!("неизвестный перевод строк: {name}"),
+                    )
+                }
+            },
+            None => crate::encoding::LineEnding::Lf,
+        };
+        match files::write_document(path, text, encoding, ending, bom) {
+            Ok(lost) => {
                 mark("doc-saved");
-                self.register_document(&path);
-                self.set_title_from(&path);
-                Reply::ok(0, json!({ "path": path.display().to_string() }))
+                self.register_document(path);
+                self.set_title_from(path);
+                Reply::ok(
+                    0,
+                    json!({ "path": path.display().to_string(), "lost": lost }),
+                )
             }
             Err(error) => Reply::err(0, error.code, error.message),
         }
@@ -446,7 +498,19 @@ impl Host {
                     None => Reply::err(id, "CANCELLED", "диалог закрыт без выбора"),
                 }
             }
-            Kind::DocSave { path, text } => self.write(PathBuf::from(path), &text),
+            Kind::DocSave {
+                path,
+                text,
+                encoding,
+                line_ending,
+                bom,
+            } => self.write_with(
+                Path::new(&path),
+                &text,
+                encoding.as_deref(),
+                line_ending.as_deref(),
+                bom,
+            ),
             Kind::DocRename { path, name } => {
                 let source = PathBuf::from(path);
                 match files::rename(&source, &name) {
@@ -462,6 +526,34 @@ impl Host {
                 Ok(()) => Reply::ok(id, json!({ "revealed": path })),
                 Err(error) => Reply::err(id, error.code, error.message),
             },
+            Kind::FileTrash { path } => match files::trash(Path::new(&path)) {
+                Ok(()) => Reply::ok(id, json!({ "trashed": path })),
+                Err(error) => Reply::err(id, error.code, error.message),
+            },
+            Kind::RecentList => Reply::ok(id, json!({ "items": crate::recent::load_recent() })),
+            Kind::RecentAdd { path } => {
+                let items = crate::recent::remember_recent(&path);
+                Reply::ok(id, json!({ "items": items }))
+            }
+            Kind::DocStamp { path } => match crate::recent::stamp(Path::new(&path)) {
+                Some(stamp) => Reply::ok(
+                    id,
+                    json!({
+                        "len": stamp.len,
+                        "modified": stamp.modified.and_then(|time| time
+                            .duration_since(std::time::UNIX_EPOCH)
+                            .ok())
+                            .map(|duration| duration.as_millis() as u64),
+                    }),
+                ),
+                None => Reply::err(id, "NOT_FOUND", format!("{path} не существует")),
+            },
+            Kind::FileMove { path, target_dir } => {
+                match files::move_to(Path::new(&path), Path::new(&target_dir)) {
+                    Ok(target) => Reply::ok(id, json!({ "path": target.display().to_string() })),
+                    Err(error) => Reply::err(id, error.code, error.message),
+                }
+            }
             Kind::OpenUrl { url } => match files::open_url(&url) {
                 Ok(()) => Reply::ok(id, json!({ "opened": url })),
                 Err(error) => Reply::err(id, error.code, error.message),
@@ -492,6 +584,8 @@ impl Host {
                         "project": prefs.project,
                         "sidebar": prefs.sidebar,
                         "defaultOpenMode": prefs.default_open_mode,
+                        "autoSave": prefs.auto_save,
+                        "autoSaveDelay": prefs.auto_save_delay,
                     }),
                 )
             }
@@ -502,6 +596,8 @@ impl Host {
                 project,
                 sidebar,
                 default_open_mode,
+                auto_save,
+                auto_save_delay,
             } => {
                 let mut prefs = self.prefs.borrow_mut();
                 if theme.is_some() {
@@ -522,6 +618,12 @@ impl Host {
                 }
                 if default_open_mode.is_some() {
                     prefs.default_open_mode = default_open_mode;
+                }
+                if auto_save.is_some() {
+                    prefs.auto_save = auto_save;
+                }
+                if auto_save_delay.is_some() {
+                    prefs.auto_save_delay = auto_save_delay;
                 }
                 crate::state::save(&prefs);
                 Reply::ok(id, json!({}))

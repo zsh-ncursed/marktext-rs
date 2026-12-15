@@ -145,6 +145,12 @@ interface Tab {
   scrollTop: number
   /** Стартовая вкладка с примером: её заменяет первый открытый файл. */
   initial: boolean
+  /** Кодировка файла (FR-FILE-4): по умолчанию utf-8. */
+  encoding: string
+  /** Переводы строк файла (FR-FILE-5): lf | crlf | cr. */
+  lineEnding: string
+  /** Был ли BOM в исходном файле. */
+  bom: boolean
 }
 
 function boot(): void {
@@ -250,7 +256,10 @@ function boot(): void {
     sourceMode: false,
     pinned: false,
     scrollTop: 0,
-    initial: true
+    initial: true,
+    encoding: 'utf-8',
+    lineEnding: 'lf',
+    bom: false
   }
   tabs.push(initial)
   active = initial
@@ -484,8 +493,95 @@ function boot(): void {
     scheduleSessionSave()
   }
 
+  /**
+   * Метки файлов на диске (FR-FILE-9): после открытия и сохранения запоминаем
+   * размер и mtime, опрос раз в 2 секунды ловит внешние правки.
+   */
+  interface FileStamp {
+    len: number
+    modified: number | null
+  }
+  const fileStamps = new Map<number, FileStamp>()
+
+  const captureStamp = async (tab: Tab): Promise<void> => {
+    if (!tab.path) return
+    const reply = await send('doc.stamp', { path: tab.path })
+    if (reply.error) return
+    fileStamps.set(tab.id, {
+      len: Number(reply.ok?.len ?? 0),
+      modified: reply.ok?.modified === null || reply.ok?.modified === undefined
+        ? null
+        : Number(reply.ok?.modified)
+    })
+  }
+
+  /** Проверяет, изменился ли файл на диске; если да — спрашивает о перезагрузке. */
+  const checkExternalChanges = async (): Promise<void> => {
+    for (const tab of [...tabs]) {
+      if (!tab.path) continue
+      const before = fileStamps.get(tab.id)
+      if (!before) continue
+      const reply = await send('doc.stamp', { path: tab.path })
+      if (reply.error) continue
+      const now: FileStamp = {
+        len: Number(reply.ok?.len ?? 0),
+        modified: reply.ok?.modified === null || reply.ok?.modified === undefined
+          ? null
+          : Number(reply.ok?.modified)
+      }
+      if (now.len === before.len && now.modified === before.modified) continue
+      // Файл изменился снаружи: не затираем правки молча.
+      fileStamps.set(tab.id, now)
+      if (tab.dirty) {
+        showStatus(`файл изменён на диске: ${displayName(tab)}`)
+        continue
+      }
+      const choice = await askClose(`Файл «${displayName(tab)}» изменён на диске. Перезагрузить?`)
+      if (choice === 'cancel') continue
+      const fresh = await send('doc.openPath', { path: tab.path })
+      if (fresh.error) continue
+      const text = String(fresh.ok?.text ?? '')
+      const state = tab.state.update({
+        changes: { from: 0, to: tab.state.doc.length, insert: text }
+      })
+      tab.state = state.state
+      if (tab === active) {
+        editor.view.setState(tab.state)
+        repath(tab)
+      }
+      tab.dirty = false
+      renderTabs()
+      showStatus('перезагружен')
+    }
+  }
+
+  /** Автосохранение (FR-FILE-2): настройка и таймер отложенной записи. */
+  let autoSave = false
+  let autoSaveDelay = 5000
+  let autoSaveTimer: number | null = null
+
+  const scheduleAutoSave = (): void => {
+    if (!autoSave) return
+    if (autoSaveTimer !== null) window.clearTimeout(autoSaveTimer)
+    autoSaveTimer = window.setTimeout(() => {
+      autoSaveTimer = null
+      void autoSaveDirty()
+    }, autoSaveDelay)
+  }
+
+  /** Сохраняет все изменённые вкладки с путём; без пути — не трогает. */
+  const autoSaveDirty = async (): Promise<void> => {
+    for (const tab of tabs) {
+      if (!tab.dirty || !tab.path) continue
+      await saveTab(tab)
+    }
+  }
+
   const markDirty = (tab: Tab): void => {
-    if (tab.dirty) return
+    if (tab.dirty) {
+      scheduleAutoSave()
+      return
+    }
     tab.dirty = true
     tab.initial = false
     renderTabs()
@@ -493,6 +589,7 @@ function boot(): void {
       updateTitle()
       showStatus('изменён')
     }
+    scheduleAutoSave()
   }
 
   const rememberActive = (): void => {
@@ -528,7 +625,14 @@ function boot(): void {
     }, 1200)
   }
 
-  const addTab = (options: { text?: string; path?: string | null; name?: string }): Tab => {
+  const addTab = (options: {
+    text?: string
+    path?: string | null
+    name?: string
+    encoding?: string
+    lineEnding?: string
+    bom?: boolean
+  }): Tab => {
     const path = options.path ?? null
     const tab: Tab = {
       id: nextId++,
@@ -542,7 +646,10 @@ function boot(): void {
       sourceMode: false,
       pinned: false,
       scrollTop: 0,
-      initial: false
+      initial: false,
+      encoding: options.encoding ?? 'utf-8',
+      lineEnding: options.lineEnding ?? 'lf',
+      bom: options.bom ?? false
     }
     const document = createTabState(options.text ?? '', {
       onChange: () => { markDirty(tab); scheduleSessionSave() }
@@ -563,6 +670,7 @@ function boot(): void {
     showStatus('новая вкладка')
     editor.view.focus()
     scheduleSessionSave()
+    void captureStamp(tab)
     return tab
   }
 
@@ -698,7 +806,13 @@ function boot(): void {
     const state = tab === active ? editor.view.state : tab.state
     const text = state.doc.toString()
     const reply = tab.path
-      ? await send('doc.save', { path: tab.path, text })
+      ? await send('doc.save', {
+          path: tab.path,
+          text,
+          encoding: tab.encoding,
+          lineEnding: tab.lineEnding,
+          bom: tab.bom
+        })
       : await send('doc.saveAs', { text })
     if (reply.error) {
       if (reply.error.code !== 'CANCELLED') showStatus(describe(reply))
@@ -707,6 +821,12 @@ function boot(): void {
     tab.path = String(reply.ok?.path ?? tab.path ?? '')
     tab.name = basename(tab.path)
     tab.dirty = false
+    void rememberRecent(tab.path)
+    void captureStamp(tab)
+    if (autoSaveTimer !== null) {
+      window.clearTimeout(autoSaveTimer)
+      autoSaveTimer = null
+    }
     renderTabs()
     if (tab === active) {
       repath(tab)
@@ -721,6 +841,20 @@ function boot(): void {
     if (saveAs && active.path) active.path = null
     if (saveAs) active.name = 'Без имени'
     await saveTab(active)
+  }
+
+  /** «Сохранить все» (FR-FILE-2): изменённые вкладки с путём. */
+  const saveAll = async (): Promise<void> => {
+    const dirty = tabs.filter(tab => tab.dirty && tab.path)
+    if (dirty.length === 0) {
+      showStatus('нечего сохранять')
+      return
+    }
+    let saved = 0
+    for (const tab of dirty) {
+      if (await saveTab(tab)) saved += 1
+    }
+    showStatus(`сохранено вкладок: ${saved}`)
   }
 
   /**
@@ -753,15 +887,53 @@ function boot(): void {
   /** Режим открытия нового документа: `edit` или `read` (настройка defaultOpenMode). */
   let defaultOpenMode: 'edit' | 'read' = 'edit'
 
+  /** Недавние документы (FR-FILE-7): список путей, свежие сверху. */
+  let recentDocuments: string[] = []
+
+  const rememberRecent = async (path: string): Promise<void> => {
+    if (!path) return
+    const reply = await send('recent.add', { path })
+    if (!reply.error && Array.isArray(reply.ok?.items)) {
+      recentDocuments = (reply.ok?.items as unknown[]).filter(
+        (item): item is string => typeof item === 'string'
+      )
+    }
+  }
+
+  /** Открывает недавний документ по пути из списка. */
+  const openRecent = async (path: string): Promise<void> => {
+    await openPath(path)
+  }
+
+  /** Меню «Недавние»: до 12 путей, свежие сверху (FR-FILE-7). */
+  const openRecentMenu = (): void => {
+    if (!tabMenu) return
+    tabMenu.replaceChildren()
+    if (recentDocuments.length === 0) {
+      tabMenu.append(menuButton('Недавних документов нет', () => undefined, true))
+    } else {
+      for (const path of recentDocuments.slice(0, 12)) {
+        tabMenu.append(menuButton(basename(path), () => void openRecent(path)))
+      }
+    }
+    const rect = tabMenu.getBoundingClientRect()
+    placeMenu(tabMenu, 24, 60)
+    void rect
+  }
+
   /**
    * Кладёт прочитанный документ в интерфейс: стартовую вкладку-пример заменяет,
    * иначе открывает новую. Общий путь для диалога, дерева, quick open и броска.
    */
-  const insertDocument = (path: string, text: string): void => {
+  const insertDocument = (
+    path: string,
+    text: string,
+    meta: { encoding?: string; lineEnding?: string; bom?: boolean } = {}
+  ): void => {
     if (focusExisting(path)) return
     const replacement = tabs.length === 1 && tabs[0].initial && !tabs[0].dirty
     if (!replacement) {
-      addTab({ text, path })
+      addTab({ text, path, ...meta })
       return
     }
     const document = createTabState(text, {
@@ -776,6 +948,10 @@ function boot(): void {
     tab.decorations = document.decorations
     tab.modes = document.modes
     tab.viewModes = { ...DEFAULT_MODES, readOnly: defaultOpenMode === 'read' }
+    tab.encoding = meta.encoding ?? 'utf-8'
+    tab.lineEnding = meta.lineEnding ?? 'lf'
+    tab.bom = meta.bom ?? false
+    void captureStamp(tab)
     active = tab
     editor.view.setState(tab.state)
     repath(tab)
@@ -793,7 +969,12 @@ function boot(): void {
       showStatus(describe(reply))
       return
     }
-    insertDocument(String(reply.ok?.path ?? path), String(reply.ok?.text ?? ''))
+    insertDocument(String(reply.ok?.path ?? path), String(reply.ok?.text ?? ''), {
+      encoding: String(reply.ok?.encoding ?? 'utf-8'),
+      lineEnding: String(reply.ok?.lineEnding ?? 'lf'),
+      bom: Boolean(reply.ok?.bom)
+    })
+    void rememberRecent(String(reply.ok?.path ?? path))
     log(`tabs: открыт ${path}`)
   }
 
@@ -804,7 +985,11 @@ function boot(): void {
       return
     }
     const path = String(reply.ok?.path ?? '')
-    insertDocument(path, String(reply.ok?.text ?? ''))
+    insertDocument(path, String(reply.ok?.text ?? ''), {
+      encoding: String(reply.ok?.encoding ?? 'utf-8'),
+      lineEnding: String(reply.ok?.lineEnding ?? 'lf'),
+      bom: Boolean(reply.ok?.bom)
+    })
     log(`tabs: открыт ${path}`)
   }
 
@@ -1278,6 +1463,44 @@ function boot(): void {
     await openPath(absolutePath(projectRoot, rel))
   }
 
+  /** Удаляет файл или папку дерева в корзину (FR-FILE-6). */
+  const trashTreeEntry = async (entry: TreeEntry, path: string): Promise<void> => {
+    const choice = await askClose(`Удалить «${entry.name}» в корзину?`)
+    if (choice === 'cancel') return
+    const reply = await send('file.trash', { path })
+    if (reply.error) {
+      showStatus(`удаление: ${describe(reply)}`)
+      return
+    }
+    // Вкладки, открытые на удалённом файле, закрываем.
+    for (const tab of [...tabs]) {
+      if (tab.path === path) removeTab(tab)
+    }
+    if (projectRoot) void reloadTree()
+    showStatus('удалено в корзину')
+  }
+
+  /** Переименовывает файл дерева в его каталоге. */
+  const renameTreeEntry = async (entry: TreeEntry, path: string): Promise<void> => {
+    const name = window.prompt('Новое имя', entry.name)
+    if (!name || name === entry.name) return
+    const reply = await send('doc.rename', { path, name })
+    if (reply.error) {
+      showStatus(`переименование: ${describe(reply)}`)
+      return
+    }
+    const target = String(reply.ok?.path ?? path)
+    for (const tab of tabs) {
+      if (tab.path === path) {
+        tab.path = target
+        tab.name = basename(target)
+        repath(tab)
+      }
+    }
+    if (projectRoot) void reloadTree()
+    showStatus('переименовано')
+  }
+
   const openTreeMenu = (entry: TreeEntry, x: number, y: number): void => {
     if (!tabMenu || !projectRoot) return
     const path = absolutePath(projectRoot, entry.path)
@@ -1287,7 +1510,9 @@ function boot(): void {
         else void openPath(path)
       }),
       menuButton('Показать в проводнике', () => void revealPath(path)),
-      menuButton('Скопировать путь', () => void copyPathValue(path))
+      menuButton('Скопировать путь', () => void copyPathValue(path)),
+      menuButton('Переименовать…', () => void renameTreeEntry(entry, path)),
+      menuButton('Удалить в корзину', () => void trashTreeEntry(entry, path))
     )
     placeMenu(tabMenu, x, y)
   }
@@ -1330,6 +1555,33 @@ function boot(): void {
     if (treeRootEl) {
       treeRootEl.textContent = basename(root) || root
       treeRootEl.title = root
+    }
+    renderTree()
+  }
+
+  /** Перечитывает дерево проекта с диска после изменения файлов (FR-FILE-6). */
+  const reloadTree = async (): Promise<void> => {
+    if (!projectRoot) return
+    const reply = await send('project.tree', {
+      root: projectRoot,
+      path: '',
+      showHidden: treeOptions.showHidden
+    })
+    if (reply.error) return
+    const expanded = [...treeExpanded]
+    treeChildren.clear()
+    treeExpanded.clear()
+    treeChildren.set('', parseEntries(reply.ok))
+    for (const rel of expanded) {
+      const dirReply = await send('project.tree', {
+        root: projectRoot,
+        path: rel,
+        showHidden: treeOptions.showHidden
+      })
+      if (!dirReply.error) {
+        treeChildren.set(rel, parseEntries(dirReply.ok))
+        treeExpanded.add(rel)
+      }
     }
     renderTree()
   }
@@ -1779,12 +2031,14 @@ function boot(): void {
       case 'tabs.new': addTab({ text: '' }); break
       case 'tabs.close': if (active) void closeTab(active); break
       case 'file.open': void openViaDialog(); break
+      case 'file.openRecent': void openRecentMenu(); break
       case 'project.open': void openProject(); break
       case 'file.quickOpen': void openQuickOpen(); break
       case 'search.project': showProjectSearch(); break
       case 'view.sidebar': toggleSidebar(); break
       case 'file.save': void saveActive(false); break
       case 'file.saveAs': void saveActive(true); break
+      case 'file.saveAll': void saveAll(); break
       case 'export.html': void exportHtml(); break
       case 'app.closeRequested': void requestCloseWindow(); break
       case 'app.quit': void requestCloseWindow(); break
@@ -2136,6 +2390,16 @@ function boot(): void {
     if (event.target === imageDialog) closeImageDialog()
   })
 
+  // Автосохранение при удалении фокуса из окна (FR-FILE-2).
+  window.addEventListener('blur', () => {
+    if (autoSave) void autoSaveDirty()
+  })
+
+  // Опрос внешних правок раз в 2 секунды (FR-FILE-9).
+  window.setInterval(() => {
+    void checkExternalChanges()
+  }, 2000)
+
   editor.view.dom.addEventListener('keydown', () => {
     const start = performance.now()
     requestAnimationFrame(() => {
@@ -2160,13 +2424,27 @@ function boot(): void {
       sidebar?: boolean | null
       project?: string | null
       defaultOpenMode?: string | null
+      autoSave?: boolean | null
+      autoSaveDelay?: number | null
     }
     defaultOpenMode = normalizeOpenMode(prefs.defaultOpenMode)
+    autoSave = prefs.autoSave === true
+    if (typeof prefs.autoSaveDelay === 'number' && prefs.autoSaveDelay >= 500) {
+      autoSaveDelay = prefs.autoSaveDelay
+    }
     if (prefs.theme) applyTheme(prefs.theme)
     if (prefs.tabs === false) document.body.classList.add('tabs-hidden')
     if (prefs.outline === true) setOutlineVisible(true)
     if (prefs.sidebar === true) setSidebarVisible(true)
     if (prefs.project) void restoreProject(prefs.project)
+  })
+
+  void send('recent.list').then(reply => {
+    if (!reply.error && Array.isArray(reply.ok?.items)) {
+      recentDocuments = (reply.ok?.items as unknown[]).filter(
+        (item): item is string => typeof item === 'string'
+      )
+    }
   })
 
   const restoreSession = (payload: Record<string, unknown>): void => {
@@ -2261,6 +2539,11 @@ function boot(): void {
     if (event !== 'doc.opened') return
     const path = String(payload.path ?? '')
     const text = String(payload.text ?? '')
+    const meta = {
+      encoding: typeof payload.encoding === 'string' ? payload.encoding : undefined,
+      lineEnding: typeof payload.lineEnding === 'string' ? payload.lineEnding : undefined,
+      bom: Boolean(payload.bom)
+    }
     // Точка сброса приходит только для файлов, брошенных в окно.
     const at = payload.at as { x?: unknown; y?: unknown } | undefined
     if (at && typeof at.x === 'number' && typeof at.y === 'number') {
@@ -2272,7 +2555,7 @@ function boot(): void {
         return
       }
     }
-    insertDocument(path, text)
+    insertDocument(path, text, meta)
   }
 
 

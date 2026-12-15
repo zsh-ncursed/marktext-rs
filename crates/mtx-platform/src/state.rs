@@ -17,6 +17,10 @@ pub struct Prefs {
     pub sidebar: Option<bool>,
     /// Режим открытия документа: `edit` (по умолчанию) или `read`.
     pub default_open_mode: Option<String>,
+    /// Автосохранение (FR-FILE-2): по умолчанию выключено.
+    pub auto_save: Option<bool>,
+    /// Задержка автосохранения в миллисекундах (по умолчанию 5000).
+    pub auto_save_delay: Option<u32>,
 }
 
 impl Prefs {
@@ -43,6 +47,12 @@ impl Prefs {
             .and_then(Value::as_str)
             .filter(|mode| matches!(*mode, "edit" | "read"))
             .map(str::to_owned);
+        let auto_save = value.get("autoSave").and_then(Value::as_bool);
+        let auto_save_delay = value
+            .get("autoSaveDelay")
+            .and_then(Value::as_u64)
+            .filter(|delay| (500..=600_000).contains(delay))
+            .map(|delay| delay as u32);
         Self {
             theme,
             tabs,
@@ -50,6 +60,8 @@ impl Prefs {
             project,
             sidebar,
             default_open_mode,
+            auto_save,
+            auto_save_delay,
         }
     }
 
@@ -61,6 +73,8 @@ impl Prefs {
             "project": self.project,
             "sidebar": self.sidebar,
             "defaultOpenMode": self.default_open_mode,
+            "autoSave": self.auto_save,
+            "autoSaveDelay": self.auto_save_delay,
         })
         .to_string()
     }
@@ -101,6 +115,8 @@ mod tests {
             project: Some("/tmp/project".into()),
             sidebar: Some(true),
             default_open_mode: Some("read".into()),
+            auto_save: Some(true),
+            auto_save_delay: Some(5000),
         };
         assert_eq!(Prefs::parse(&prefs.to_json()), prefs);
     }

@@ -69,6 +69,28 @@ impl Event {
         }
     }
 
+    /// Открытый документ с кодировкой и переводами строк (FR-FILE-4/5).
+    pub fn document_opened_encoded(
+        path: &str,
+        text: String,
+        reason: &str,
+        encoding: &str,
+        line_ending: &str,
+        bom: bool,
+    ) -> Self {
+        Self {
+            event: "doc.opened",
+            payload: json!({
+                "path": path,
+                "text": text,
+                "reason": reason,
+                "encoding": encoding,
+                "lineEnding": line_ending,
+                "bom": bom,
+            }),
+        }
+    }
+
     /// Файл, брошенный в окно. `at` — точка сброса в координатах страницы:
     /// по ней интерфейс решает, открыть файл в конкретной вкладке или новой.
     pub fn document_dropped(path: &str, text: String, at: (i32, i32)) -> Self {
@@ -185,6 +207,12 @@ pub enum Kind {
     DocSave {
         path: String,
         text: String,
+        /// Кодировка файла (FR-FILE-4); `None` — UTF-8.
+        encoding: Option<String>,
+        /// Переводы строк (FR-FILE-5); `None` — LF.
+        line_ending: Option<String>,
+        /// Писать BOM в начале файла.
+        bom: bool,
     },
     /// Переименовать документ в его каталоге; возвращает новый путь.
     DocRename {
@@ -194,6 +222,25 @@ pub enum Kind {
     /// Показать файл в системном файловом менеджере.
     FileReveal {
         path: String,
+    },
+    /// Удалить файл в корзину (FR-FILE-6).
+    FileTrash {
+        path: String,
+    },
+    /// Список недавних документов (FR-FILE-7).
+    RecentList,
+    /// Добавить путь в недавние (FR-FILE-7).
+    RecentAdd {
+        path: String,
+    },
+    /// Метка файла для обнаружения внешних правок (FR-FILE-9).
+    DocStamp {
+        path: String,
+    },
+    /// Переместить файл или папку в другой каталог (FR-FILE-6).
+    FileMove {
+        path: String,
+        target_dir: String,
     },
     /// Открыть внешний URL в браузере по умолчанию (Ctrl+Click по ссылке).
     OpenUrl {
@@ -224,6 +271,10 @@ pub enum Kind {
         sidebar: Option<bool>,
         /// Режим открытия документа: `edit` или `read` (§4.3).
         default_open_mode: Option<String>,
+        /// Автосохранение (FR-FILE-2).
+        auto_save: Option<bool>,
+        /// Задержка автосохранения, мс.
+        auto_save_delay: Option<u32>,
     },
     /// Диагностическая строка интерфейса в журнал ядра (`MTX_TRACE=1`).
     UiLog {
@@ -405,6 +456,12 @@ pub fn parse(raw: &str) -> Parsed {
                 .get("defaultOpenMode")
                 .and_then(Value::as_str)
                 .map(str::to_owned),
+            auto_save: request.params.get("autoSave").and_then(Value::as_bool),
+            auto_save_delay: request
+                .params
+                .get("autoSaveDelay")
+                .and_then(Value::as_u64)
+                .map(|delay| delay as u32),
         },
         "ui.log" => match text(&request.params, "message") {
             Ok(message) => Kind::UiLog { message },
@@ -444,7 +501,25 @@ pub fn parse(raw: &str) -> Parsed {
                 }
             };
             match text(&request.params, "text") {
-                Ok(text) => Kind::DocSave { path, text },
+                Ok(text) => Kind::DocSave {
+                    path,
+                    text,
+                    encoding: request
+                        .params
+                        .get("encoding")
+                        .and_then(Value::as_str)
+                        .map(str::to_owned),
+                    line_ending: request
+                        .params
+                        .get("lineEnding")
+                        .and_then(Value::as_str)
+                        .map(str::to_owned),
+                    bom: request
+                        .params
+                        .get("bom")
+                        .and_then(Value::as_bool)
+                        .unwrap_or(false),
+                },
                 Err(mut reply) => {
                     reply.id = id;
                     return Parsed::Rejected(reply);
@@ -474,6 +549,44 @@ pub fn parse(raw: &str) -> Parsed {
                 return Parsed::Rejected(reply);
             }
         },
+        "file.trash" => match text(&request.params, "path") {
+            Ok(path) => Kind::FileTrash { path },
+            Err(mut reply) => {
+                reply.id = id;
+                return Parsed::Rejected(reply);
+            }
+        },
+        "recent.list" => Kind::RecentList,
+        "recent.add" => match text(&request.params, "path") {
+            Ok(path) => Kind::RecentAdd { path },
+            Err(mut reply) => {
+                reply.id = id;
+                return Parsed::Rejected(reply);
+            }
+        },
+        "doc.stamp" => match text(&request.params, "path") {
+            Ok(path) => Kind::DocStamp { path },
+            Err(mut reply) => {
+                reply.id = id;
+                return Parsed::Rejected(reply);
+            }
+        },
+        "file.move" => {
+            let path = match text(&request.params, "path") {
+                Ok(path) => path,
+                Err(mut reply) => {
+                    reply.id = id;
+                    return Parsed::Rejected(reply);
+                }
+            };
+            match text(&request.params, "targetDir") {
+                Ok(target_dir) => Kind::FileMove { path, target_dir },
+                Err(mut reply) => {
+                    reply.id = id;
+                    return Parsed::Rejected(reply);
+                }
+            }
+        }
         "session.save" => Kind::SessionSave {
             payload: request.params.clone(),
         },
@@ -605,6 +718,8 @@ mod tests {
                 project: None,
                 sidebar: None,
                 default_open_mode: None,
+                auto_save: None,
+                auto_save_delay: None,
             }
         );
         let Parsed::Command(command) = parse(r#"{"id":4,"method":"ui.prefs.get"}"#) else {
@@ -703,7 +818,27 @@ mod tests {
             command.kind,
             Kind::DocSave {
                 path: "/a.md".into(),
-                text: "hi".into()
+                text: "hi".into(),
+                encoding: None,
+                line_ending: None,
+                bom: false,
+            }
+        );
+    }
+
+    #[test]
+    fn save_carries_encoding_and_line_endings() {
+        let command = command(
+            r#"{"id":3,"method":"doc.save","params":{"path":"/a.md","text":"hi","encoding":"windows-1251","lineEnding":"crlf","bom":true}}"#,
+        );
+        assert_eq!(
+            command.kind,
+            Kind::DocSave {
+                path: "/a.md".into(),
+                text: "hi".into(),
+                encoding: Some("windows-1251".into()),
+                line_ending: Some("crlf".into()),
+                bom: true,
             }
         );
     }

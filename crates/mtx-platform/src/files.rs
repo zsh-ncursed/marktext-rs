@@ -1,8 +1,10 @@
-//! Чтение и запись документов: UTF-8, атомарная запись (FR-FILE-3).
+//! Чтение и запись документов: кодировки, переводы строк, атомарная запись (FR-FILE-3..5).
 
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
+
+use crate::encoding::{self, Decoded, LineEnding, TextEncoding};
 
 /// Ошибка файловой операции в терминах протокола.
 #[derive(Debug)]
@@ -20,32 +22,36 @@ impl FileError {
     }
 }
 
-/// Читает файл как UTF-8. BOM снимается, переводы строк сохраняются как есть.
+/// Читает файл, определяя кодировку и переводы строк.
 /// В лог попадает размер: адрес виртуального файла ничего не говорит о содержимом.
-pub fn read_text(path: &Path) -> Result<String, FileError> {
+pub fn read_document(path: &Path) -> Result<Decoded, FileError> {
     let bytes = fs::read(path)
         .map_err(|error| FileError::new("FS_READ", format!("{}: {error}", path.display())))?;
-    let bytes = match bytes.strip_prefix(&[0xEF, 0xBB, 0xBF][..]) {
-        Some(rest) => rest.to_vec(),
-        None => bytes,
-    };
     if std::env::var_os("MTX_TRACE").is_some() {
-        eprintln!("[files] {} байт: {}", bytes.len(), path.display());
+        eprintln!(
+            "[files] {} байт, {}: {}",
+            bytes.len(),
+            encoding::decode(&bytes).encoding.name(),
+            path.display()
+        );
     }
-    String::from_utf8(bytes).map_err(|error| {
-        FileError::new(
-            "ENCODING",
-            format!(
-                "{}: не UTF-8 (байт {})",
-                path.display(),
-                error.utf8_error().valid_up_to()
-            ),
-        )
-    })
+    Ok(encoding::decode(&bytes))
+}
+
+/// Читает файл как UTF-8 (совместимая обёртка для мест, где кодировка не важна).
+#[cfg(test)]
+pub fn read_text(path: &Path) -> Result<String, FileError> {
+    Ok(read_document(path)?.text)
 }
 
 /// Пишет через временный файл рядом и `rename`, чтобы не оставить половину документа.
+/// Права существующего файла сохраняются: временный получает их до `rename`.
 pub fn write_atomic(path: &Path, text: &str) -> Result<(), FileError> {
+    write_bytes_atomic(path, text.as_bytes())
+}
+
+/// Пишет байты атомарно, сохраняя права существующего файла (FR-FILE-3).
+pub fn write_bytes_atomic(path: &Path, bytes: &[u8]) -> Result<(), FileError> {
     let parent = path.parent().unwrap_or_else(|| Path::new("."));
     let name = path
         .file_name()
@@ -55,15 +61,34 @@ pub fn write_atomic(path: &Path, text: &str) -> Result<(), FileError> {
 
     let mut file = fs::File::create(&temporary)
         .map_err(|error| FileError::new("FS_WRITE", format!("{}: {error}", temporary.display())))?;
-    file.write_all(text.as_bytes())
+    file.write_all(bytes)
         .and_then(|()| file.sync_all())
         .map_err(|error| FileError::new("FS_WRITE", format!("{}: {error}", temporary.display())))?;
     drop(file);
+
+    // Права существующего файла переносятся на временный до переименования.
+    if let Ok(metadata) = fs::metadata(path) {
+        let _ = fs::set_permissions(&temporary, metadata.permissions());
+    }
 
     fs::rename(&temporary, path).map_err(|error| {
         let _ = fs::remove_file(&temporary);
         FileError::new("FS_WRITE", format!("{}: {error}", path.display()))
     })
+}
+
+/// Записывает текст в заданной кодировке и с заданными переводами строк.
+/// Возвращает `true`, если при кодировании были потери (символы не представимы).
+pub fn write_document(
+    path: &Path,
+    text: &str,
+    encoding: TextEncoding,
+    line_ending: LineEnding,
+    bom: bool,
+) -> Result<bool, FileError> {
+    let (bytes, lost) = encoding::encode(text, encoding, line_ending, bom);
+    write_bytes_atomic(path, &bytes)?;
+    Ok(lost)
 }
 
 /// Переименовывает документ в пределах его каталога, не перезаписывая чужой файл.
@@ -98,6 +123,58 @@ pub fn rename(path: &Path, name: &str) -> Result<PathBuf, FileError> {
             target.display()
         );
     }
+    Ok(target)
+}
+
+/// Удаляет файл в корзину (FR-FILE-6). На Linux — через `gio trash`, чтобы
+/// файл можно было восстановить; если `gio` недоступен, возвращает ошибку,
+/// а не удаляет безвозвратно.
+pub fn trash(path: &Path) -> Result<(), FileError> {
+    if !path.exists() {
+        return Err(FileError::new(
+            "NOT_FOUND",
+            format!("{} не существует", path.display()),
+        ));
+    }
+    let output = std::process::Command::new("gio")
+        .arg("trash")
+        .arg(path)
+        .output()
+        .map_err(|error| FileError::new("FS_TRASH", format!("gio: {error}")))?;
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        return Err(FileError::new(
+            "FS_TRASH",
+            format!("{}: {}", path.display(), stderr.trim()),
+        ));
+    }
+    Ok(())
+}
+
+/// Перемещает файл или папку в другой каталог (FR-FILE-6), не перезаписывая
+/// существующий файл с тем же именем.
+pub fn move_to(path: &Path, target_dir: &Path) -> Result<PathBuf, FileError> {
+    let Some(name) = path.file_name() else {
+        return Err(FileError::new("BAD_NAME", "у пути нет имени файла"));
+    };
+    if !target_dir.is_dir() {
+        return Err(FileError::new(
+            "NOT_DIR",
+            format!("{} не каталог", target_dir.display()),
+        ));
+    }
+    let target = target_dir.join(name);
+    if target == path {
+        return Ok(target);
+    }
+    if target.exists() {
+        return Err(FileError::new(
+            "EXISTS",
+            format!("{} уже существует", target.display()),
+        ));
+    }
+    fs::rename(path, &target)
+        .map_err(|error| FileError::new("FS_MOVE", format!("{}: {error}", path.display())))?;
     Ok(target)
 }
 
@@ -220,11 +297,73 @@ mod tests {
     }
 
     #[test]
-    fn invalid_utf8_is_reported_as_encoding_error() {
+    fn non_utf8_is_decoded_with_detected_encoding() {
         let path = scratch("latin1.md");
-        fs::write(&path, [0xFF, 0xFE, 0x41]).expect("seed");
-        assert_eq!(read_text(&path).expect_err("must fail").code, "ENCODING");
+        // 0xFF 0xFE — BOM UTF-16LE, дальше «A» в UTF-16LE.
+        fs::write(&path, [0xFF, 0xFE, 0x41, 0x00]).expect("seed");
+        let decoded = read_document(&path).expect("read");
+        assert_eq!(decoded.text, "A");
+        assert_eq!(decoded.encoding.name(), "utf-16le");
         let _ = fs::remove_file(&path);
+    }
+
+    #[test]
+    fn write_document_keeps_encoding_and_line_endings() {
+        let path = scratch("cp1251.md");
+        let lost = write_document(
+            &path,
+            "Привет\r\nмир",
+            TextEncoding::Other(encoding_rs::WINDOWS_1251),
+            LineEnding::Crlf,
+            false,
+        )
+        .expect("write");
+        assert!(!lost);
+        let decoded = read_document(&path).expect("read");
+        assert_eq!(decoded.text, "Привет\r\nмир");
+        assert_eq!(decoded.encoding.name(), "windows-1251");
+        assert_eq!(decoded.line_ending, LineEnding::Crlf);
+        let _ = fs::remove_file(&path);
+    }
+
+    #[test]
+    fn write_bytes_atomic_preserves_permissions() {
+        use std::os::unix::fs::PermissionsExt;
+        let path = scratch("perms.md");
+        fs::write(&path, "old").expect("seed");
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).expect("chmod");
+        write_atomic(&path, "new").expect("write");
+        let mode = fs::metadata(&path).expect("meta").permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600);
+        let _ = fs::remove_file(&path);
+    }
+
+    #[test]
+    fn move_to_moves_and_refuses_collision() {
+        let dir = rename_dir("move-dir");
+        let target_dir = dir.join("sub");
+        fs::create_dir_all(&target_dir).expect("sub");
+        let from = dir.join("a.md");
+        write_atomic(&from, "a").expect("write");
+        let moved = move_to(&from, &target_dir).expect("move");
+        assert_eq!(moved, target_dir.join("a.md"));
+        assert!(!from.exists());
+        assert_eq!(read_text(&moved).expect("read"), "a");
+
+        // Коллизия: файл с тем же именем уже есть.
+        write_atomic(&from, "b").expect("write");
+        assert_eq!(
+            move_to(&from, &target_dir).expect_err("exists").code,
+            "EXISTS"
+        );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn trash_reports_missing_file() {
+        let path = scratch("nope-trash.md");
+        let _ = fs::remove_file(&path);
+        assert_eq!(trash(&path).expect_err("missing").code, "NOT_FOUND");
     }
 
     #[test]

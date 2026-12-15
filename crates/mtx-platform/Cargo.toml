@@ -16,6 +16,7 @@ mtx-ipc = { path = "../mtx-ipc" }
 mtx-markdown = { path = "../mtx-markdown" }
 mtx-search = { path = "../mtx-search" }
 serde_json.workspace = true
+encoding_rs = "0.8"
 tao = "0.38"
 wry = "0.58"
 gtk = "0.19"

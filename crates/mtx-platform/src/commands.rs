@@ -51,6 +51,7 @@ pub const GROUPS: &[Group] = &[
                 "Открыть…",
                 Some((Modifiers::CONTROL, Code::KeyO)),
             ),
+            cmd("file.openRecent", "Недавние документы", None),
             cmd(
                 "project.open",
                 "Открыть папку…",
@@ -72,6 +73,7 @@ pub const GROUPS: &[Group] = &[
                 "Сохранить как…",
                 Some((CTRL_SHIFT, Code::KeyS)),
             ),
+            cmd("file.saveAll", "Сохранить все", None),
             None,
             cmd(
                 "export.html",
