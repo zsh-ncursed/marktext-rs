@@ -24,6 +24,58 @@ use webkit2gtk::{LoadEvent, PrintOperationExt, WebView, WebViewExt};
 /// Верхний предел ожидания печати: страницу надо отрисовать и напечатать.
 const TIMEOUT: Duration = Duration::from_secs(20);
 
+/// Размер листа экспорта (§7.7): параметр диалога.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PageSize {
+    A4,
+    Letter,
+}
+
+impl PageSize {
+    /// Техническое имя листа и габариты в миллиметрах (ширина × высота).
+    fn paper_mm(self) -> (&'static str, f64, f64) {
+        match self {
+            PageSize::A4 => ("a4", 210.0, 297.0),
+            PageSize::Letter => ("letter", 215.9, 279.4),
+        }
+    }
+}
+
+/// Параметры печати из диалога экспорта (§7.7). `margin_mm` — единые поля со
+/// всех сторон; `None` оставляет прежние 10 мм сверху/снизу и 12 мм по бокам.
+#[derive(Debug, Clone, Copy)]
+pub struct PdfOptions {
+    pub page_size: PageSize,
+    pub orientation: gtk::PageOrientation,
+    pub margin_mm: Option<f64>,
+}
+
+impl Default for PdfOptions {
+    fn default() -> Self {
+        Self {
+            page_size: PageSize::A4,
+            orientation: gtk::PageOrientation::Portrait,
+            margin_mm: None,
+        }
+    }
+}
+
+impl PdfOptions {
+    /// Ориентированный лист в пикселях @96 dpi: вьюпор окна должен быть во всю
+    /// страницу, иначе WebKit не отрисует её и PDF выйдет пустым.
+    fn viewport_px(self) -> (i32, i32) {
+        let (_, width, height) = self.page_size.paper_mm();
+        let (width, height) = match self.orientation {
+            gtk::PageOrientation::Landscape => (height, width),
+            _ => (width, height),
+        };
+        (
+            (width / 25.4 * 96.0).round() as i32,
+            (height / 25.4 * 96.0).round() as i32,
+        )
+    }
+}
+
 /// Имя принтера файлового бэкенда, найденное последним перечислением.
 /// Перечисление выполняется на главном потоке внутри `gtk_enumerate_printers`.
 static FILE_PRINTER: Mutex<Option<String>> = Mutex::new(None);
@@ -103,17 +155,18 @@ struct PrintJob {
     _operation: Option<webkit2gtk::PrintOperation>,
 }
 
-/// Печатает `html` (готовая страница из `mtx-export`) в `out`.
+/// Печатает `html` (готовая страница из `mtx-export`) в `out` с параметрами
+/// диалога (§7.7): размер листа, ориентация, поля.
 ///
 /// Блокирует поток вложенным разбором главного контекста — как это делает
 /// `dialog.run()` — пока страница не загрузится и печать не завершится.
-pub fn html_to_pdf(html: &str, out: &Path) -> Result<(), String> {
+pub fn html_to_pdf(html: &str, out: &Path, options: &PdfOptions) -> Result<(), String> {
     let html_path = std::env::temp_dir().join(format!("mtx-print-{}.html", std::process::id()));
     std::fs::write(&html_path, html).map_err(|error| error.to_string())?;
 
     let window = gtk::Window::new(gtk::WindowType::Toplevel);
-    // Странице нужен полноразмерный вьюпорт: при 2×2 WebKit не рисует и PDF пуст.
-    window.set_default_size(794, 1123);
+    let (viewport_w, viewport_h) = options.viewport_px();
+    window.set_default_size(viewport_w, viewport_h);
     let webview = WebView::new();
     window.add(&webview);
 
@@ -127,12 +180,29 @@ pub fn html_to_pdf(html: &str, out: &Path) -> Result<(), String> {
 
     let setup = {
         let setup = gtk::PageSetup::new();
-        setup.set_orientation(gtk::PageOrientation::Portrait);
-        setup.set_paper_size(&gtk::PaperSize::new(None));
-        setup.set_top_margin(10.0, gtk::Unit::Mm);
-        setup.set_bottom_margin(10.0, gtk::Unit::Mm);
-        setup.set_left_margin(12.0, gtk::Unit::Mm);
-        setup.set_right_margin(12.0, gtk::Unit::Mm);
+        setup.set_orientation(options.orientation);
+        let (name, paper_w, paper_h) = options.page_size.paper_mm();
+        setup.set_paper_size(&gtk::PaperSize::new_custom(
+            name,
+            name,
+            paper_w,
+            paper_h,
+            gtk::Unit::Mm,
+        ));
+        match options.margin_mm {
+            Some(margin) => {
+                setup.set_top_margin(margin, gtk::Unit::Mm);
+                setup.set_bottom_margin(margin, gtk::Unit::Mm);
+                setup.set_left_margin(margin, gtk::Unit::Mm);
+                setup.set_right_margin(margin, gtk::Unit::Mm);
+            }
+            None => {
+                setup.set_top_margin(10.0, gtk::Unit::Mm);
+                setup.set_bottom_margin(10.0, gtk::Unit::Mm);
+                setup.set_left_margin(12.0, gtk::Unit::Mm);
+                setup.set_right_margin(12.0, gtk::Unit::Mm);
+            }
+        }
         setup
     };
 
@@ -142,7 +212,7 @@ pub fn html_to_pdf(html: &str, out: &Path) -> Result<(), String> {
             return;
         }
         let operation = webkit2gtk::PrintOperation::new(wv);
-        let settings = operation.print_settings().unwrap_or_else(gtk::PrintSettings::new);
+        let settings = operation.print_settings().unwrap_or_default();
         if let Some(printer) = file_printer_name() {
             settings.set("printer", Some(&printer));
         }

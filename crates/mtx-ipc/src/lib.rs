@@ -332,11 +332,16 @@ pub enum Kind {
         plain: bool,
     },
     /// Экспорт в PDF (§4.8): страница собирается как для HTML и печатается
-    /// WebKit в файл, который выбирает пользователь.
+    /// WebKit в файл, который выбирает пользователь. `page_size` — `a4`/`letter`,
+    /// `orientation` — `portrait`/`landscape`, `margin_mm` — поля со всех сторон
+    /// (все три — параметры диалога §7.7, отсутствие — значения по умолчанию).
     PdfExport {
         text: String,
         source: Option<String>,
         theme: Option<String>,
+        page_size: Option<String>,
+        orientation: Option<String>,
+        margin_mm: Option<u32>,
     },
     /// Системный диалог печати (§7.12): печатает текущую страницу окна (%7.12).
     /// Интерфейс перед вызовом может сохранить документ; сам диалог открывает ядро.
@@ -414,7 +419,15 @@ fn flag(params: &Value, key: &str, default: bool) -> bool {
 
 /// Число со значением по умолчанию.
 fn number_or(params: &Value, key: &str, default: u64) -> u64 {
-    params.get(key).and_then(Value::as_u64).unwrap_or(default)
+    params
+        .get(key)
+        .and_then(Value::as_u64)
+        .unwrap_or(default)
+}
+
+/// Необязательное целое (миллиметры и т.п.): отсутствие/`null` дают `None`.
+fn optional_uint(params: &Value, key: &str) -> Option<u32> {
+    params.get(key).and_then(Value::as_u64).map(|value| value as u32)
 }
 
 /// Список строк: не-строки и мусор отбрасываются.
@@ -704,6 +717,9 @@ pub fn parse(raw: &str) -> Parsed {
                 text,
                 source: optional_text(&request.params, "source"),
                 theme: optional_text(&request.params, "theme"),
+                page_size: optional_text(&request.params, "pageSize"),
+                orientation: optional_text(&request.params, "orientation"),
+                margin_mm: optional_uint(&request.params, "marginMm"),
             },
             Err(mut reply) => {
                 reply.id = id;
@@ -1130,16 +1146,34 @@ mod tests {
     }
 
     #[test]
-    fn export_pdf_carries_source_and_theme() {
-        let command = command(
-            r##"{"id":14,"method":"export.pdf","params":{"text":"# a\n","source":"/tmp/a.md","theme":"dark"}}"##,
+    fn export_pdf_carries_source_theme_and_page_options() {
+        let full = command(
+            r##"{"id":14,"method":"export.pdf","params":{"text":"# a\n","source":"/tmp/a.md","theme":"dark","pageSize":"letter","orientation":"landscape","marginMm":20}}"##,
         );
         assert_eq!(
-            command.kind,
+            full.kind,
             Kind::PdfExport {
                 text: "# a\n".into(),
                 source: Some("/tmp/a.md".into()),
                 theme: Some("dark".into()),
+                page_size: Some("letter".into()),
+                orientation: Some("landscape".into()),
+                margin_mm: Some(20),
+            }
+        );
+        // Без параметров диалога поля по умолчанию — `None`.
+        let minimal = command(
+            r##"{"id":14,"method":"export.pdf","params":{"text":"# a\n"}}"##,
+        );
+        assert_eq!(
+            minimal.kind,
+            Kind::PdfExport {
+                text: "# a\n".into(),
+                source: None,
+                theme: None,
+                page_size: None,
+                orientation: None,
+                margin_mm: None,
             }
         );
     }

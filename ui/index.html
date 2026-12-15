@@ -199,6 +199,50 @@
         </div>
       </form>
     </div>
+    <div id="export-dialog" hidden>
+      <form id="export-form">
+        <label for="export-format">Формат</label>
+        <select id="export-format">
+          <option value="html">Styled HTML</option>
+          <option value="plain">Plain HTML</option>
+          <option value="pdf">PDF</option>
+        </select>
+        <div id="export-pdf-options">
+          <div>
+            <label for="export-page">Страница</label>
+            <select id="export-page">
+              <option value="a4">A4</option>
+              <option value="letter">Letter</option>
+            </select>
+          </div>
+          <div>
+            <label for="export-orientation">Ориентация</label>
+            <select id="export-orientation">
+              <option value="portrait">Книжная</option>
+              <option value="landscape">Альбомная</option>
+            </select>
+          </div>
+          <div>
+            <label for="export-margin">Поля</label>
+            <select id="export-margin">
+              <option value="10">10 мм</option>
+              <option value="20">20 мм</option>
+              <option value="30">30 мм</option>
+            </select>
+          </div>
+        </div>
+        <label for="export-theme">Тема страницы</label>
+        <select id="export-theme">
+          <option value="auto">Как в системе</option>
+          <option value="light">Светлая</option>
+          <option value="dark">Тёмная</option>
+        </select>
+        <div id="export-actions">
+          <button id="export-cancel" type="button">Отмена</button>
+          <button type="submit">Экспортировать</button>
+        </div>
+      </form>
+    </div>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>

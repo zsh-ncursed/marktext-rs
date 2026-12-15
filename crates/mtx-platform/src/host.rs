@@ -420,18 +420,38 @@ impl Host {
     }
 
     /// Экспорт в PDF (§4.8): страницу печатает WebKit в выбранный файл.
-    fn export_pdf(&self, text: &str, source: Option<&str>, theme: Option<&str>) -> Reply {
+    /// Параметры диалога §7.7 (страница, ориентация, поля) — опциональные.
+    fn export_pdf(
+        &self,
+        text: &str,
+        source: Option<&str>,
+        theme: Option<&str>,
+        page_size: Option<&str>,
+        orientation: Option<&str>,
+        margin_mm: Option<u32>,
+    ) -> Reply {
         let page = mtx_export::export(
             text,
             source,
             mtx_export::Theme::from_preference(theme),
             false,
         );
+        let options = crate::pdf::PdfOptions {
+            page_size: match page_size {
+                Some("letter") => crate::pdf::PageSize::Letter,
+                _ => crate::pdf::PageSize::A4,
+            },
+            orientation: match orientation {
+                Some("landscape") => gtk::PageOrientation::Landscape,
+                _ => gtk::PageOrientation::Portrait,
+            },
+            margin_mm: margin_mm.map(|millimetres| millimetres as f64),
+        };
         let suggested = mtx_export::pdf_file_name(source);
         let Some(path) = dialog::pick_save_pdf(self.window.upcast_ref(), Some(&suggested)) else {
             return Reply::err(0, "CANCELLED", "диалог закрыт без выбора");
         };
-        match crate::pdf::html_to_pdf(&page, &path) {
+        match crate::pdf::html_to_pdf(&page, &path, &options) {
             Ok(()) => {
                 eprintln!("[export] {}", path.display());
                 Reply::ok(0, json!({ "path": path.display().to_string() }))
@@ -784,9 +804,21 @@ impl Host {
                 theme,
                 plain,
             } => self.export_html(&text, source.as_deref(), theme.as_deref(), plain),
-            Kind::PdfExport { text, source, theme } => {
-                self.export_pdf(&text, source.as_deref(), theme.as_deref())
-            }
+            Kind::PdfExport {
+                text,
+                source,
+                theme,
+                page_size,
+                orientation,
+                margin_mm,
+            } => self.export_pdf(
+                &text,
+                source.as_deref(),
+                theme.as_deref(),
+                page_size.as_deref(),
+                orientation.as_deref(),
+                margin_mm,
+            ),
             Kind::Print => self.print_dialog(),
             Kind::ProjectOpen => self.project_open(),
             Kind::ProjectTree {

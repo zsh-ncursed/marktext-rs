@@ -859,12 +859,11 @@ function boot(): void {
 
   /**
    * Экспорт в самостоятельный HTML (§4.8). Ядро разбирает текст, спрашивает
-   * путь и пишет страницу; тема берётся из текущего оформления окна.
-   * `plain` — вариант без стилизации.
+   * путь и пишет страницу. Параметры задаёт диалог экспорта (§7.7): `theme`
+   * и `plain`.
    */
-  const exportHtml = async (plain: boolean): Promise<void> => {
+  const exportHtml = async (theme: string, plain: boolean): Promise<void> => {
     if (!active) return
-    const theme = document.documentElement.dataset.theme ?? 'auto'
     const reply = await send('export.html', {
       text: active.state.doc.toString(),
       source: active.path,
@@ -887,13 +886,20 @@ function boot(): void {
   }
 
   /** Экспорт в PDF (§4.8): ядро печатает страницу WebKit в выбранный файл. */
-  const exportPdf = async (): Promise<void> => {
+  const exportPdf = async (
+    theme: string,
+    pageSize: string,
+    orientation: string,
+    marginMm: number
+  ): Promise<void> => {
     if (!active) return
-    const theme = document.documentElement.dataset.theme ?? 'auto'
     const reply = await send('export.pdf', {
       text: active.state.doc.toString(),
       source: active.path,
-      theme
+      theme,
+      pageSize,
+      orientation,
+      marginMm
     })
     if (reply.error) {
       if (reply.error.code !== 'CANCELLED') showStatus(describe(reply))
@@ -902,6 +908,54 @@ function boot(): void {
     const path = String(reply.ok?.path ?? '')
     showStatus(`экспортировано: ${basename(path)}`)
   }
+
+  // Диалог экспорта (§7.7): формат, параметры PDF, тема страницы.
+  const exportDialog = document.getElementById('export-dialog')
+  const exportForm = document.getElementById('export-form') as HTMLFormElement | null
+  const exportSelect = (id: string): HTMLSelectElement | null =>
+    document.getElementById(id) as HTMLSelectElement | null
+
+  const closeExportDialog = (): void => {
+    if (exportDialog) exportDialog.hidden = true
+  }
+
+  const openExportDialog = (format: string): void => {
+    if (!active) return
+    // Тема по умолчанию — текущее оформление окна.
+    const theme = document.documentElement.dataset.theme ?? 'auto'
+    const set = (id: string, value: string): void => {
+      const select = exportSelect(id)
+      if (select) select.value = value
+    }
+    set('export-format', format)
+    set('export-theme', theme)
+    if (exportDialog) exportDialog.hidden = false
+  }
+
+  const valueOf = (id: string, fallback: string): string =>
+    exportSelect(id)?.value ?? fallback
+
+  exportForm?.addEventListener('submit', event => {
+    event.preventDefault()
+    closeExportDialog()
+    const format = valueOf('export-format', 'html')
+    const theme = valueOf('export-theme', 'auto')
+    if (format === 'pdf') {
+      void exportPdf(
+        theme,
+        valueOf('export-page', 'a4'),
+        valueOf('export-orientation', 'portrait'),
+        Number(valueOf('export-margin', '10'))
+      )
+    } else {
+      void exportHtml(theme, format === 'plain')
+    }
+  })
+
+  document.getElementById('export-cancel')?.addEventListener('click', closeExportDialog)
+  exportDialog?.addEventListener('mousedown', event => {
+    if (event.target === exportDialog) closeExportDialog()
+  })
 
   const focusExisting = (path: string): boolean => {
     const found = tabs.find(tab => tab.path === path)
@@ -2089,8 +2143,8 @@ function boot(): void {
       case 'file.save': void saveActive(false); break
       case 'file.saveAs': void saveActive(true); break
       case 'file.saveAll': void saveAll(); break
-      case 'export.html': void exportHtml(false); break
-      case 'export.pdf': void exportPdf(); break
+      case 'export.html': openExportDialog('html'); break
+      case 'export.pdf': openExportDialog('pdf'); break
       case 'file.print': void printDocument(); break
       case 'app.closeRequested': void requestCloseWindow(); break
       case 'app.quit': void requestCloseWindow(); break
@@ -2399,6 +2453,11 @@ function boot(): void {
     if (event.key === 'Escape' && imageDialog && !imageDialog.hidden) {
       event.preventDefault()
       closeImageDialog()
+      editor.view.focus()
+    }
+    if (event.key === 'Escape' && exportDialog && !exportDialog.hidden) {
+      event.preventDefault()
+      closeExportDialog()
       editor.view.focus()
     }
   }, { capture: true })

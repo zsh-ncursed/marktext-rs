@@ -319,7 +319,7 @@ fn main() -> wry::Result<()> {
             false,
         );
         let out = PathBuf::from("/tmp/mtx-probe.pdf");
-        match pdf::html_to_pdf(&html, &out) {
+        match pdf::html_to_pdf(&html, &out, &pdf::PdfOptions::default()) {
             Ok(()) => {
                 let size = std::fs::metadata(&out).map(|m| m.len()).unwrap_or(0);
                 eprintln!("[pdf] OK: {} bytes", size);
