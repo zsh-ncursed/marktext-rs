@@ -3,11 +3,16 @@ import { describe, expect, it } from 'vitest'
 import {
   absolutePath,
   ancestorsOf,
+  normalizeSortBy,
+  nextSort,
   parentOf,
   parseEntries,
+  sortLabel,
   visibleRows,
   type TreeEntry
 } from './tree'
+
+const ROOT = '/home/user/notes'
 
 const dir = (path: string): TreeEntry => ({ name: path.split('/').pop() ?? path, path, dir: true })
 const file = (path: string): TreeEntry => ({ name: path.split('/').pop() ?? path, path, dir: false })
@@ -24,8 +29,8 @@ describe('parseEntries', () => {
       ]
     })
     expect(entries).toEqual([
-      { name: 'docs', path: 'docs', dir: true },
-      { name: 'readme.md', path: 'readme.md', dir: false }
+      { name: 'docs', path: 'docs', dir: true, modified: null, created: null },
+      { name: 'readme.md', path: 'readme.md', dir: false, modified: null, created: null }
     ])
   })
 
@@ -44,7 +49,7 @@ describe('parseEntries', () => {
 
   it('признак каталога строгий: только `true`', () => {
     expect(parseEntries({ entries: [{ name: 'a', path: 'a', dir: 'yes' }] })).toEqual([
-      { name: 'a', path: 'a', dir: false }
+      { name: 'a', path: 'a', dir: false, modified: null, created: null }
     ])
   })
 })
@@ -65,10 +70,10 @@ describe('absolutePath', () => {
 
 describe('visibleRows', () => {
   it('показывает только корень, пока ничего не раскрыто', () => {
-    const rows = visibleRows(tree({ '': [dir('docs'), file('readme.md')] }), new Set())
+    const rows = visibleRows(tree({ '': [dir('docs'), file('readme.md')] }), new Set(), ROOT)
     expect(rows).toEqual([
-      { entry: dir('docs'), depth: 0 },
-      { entry: file('readme.md'), depth: 0 }
+      { entry: dir('docs'), depth: 0, root: ROOT },
+      { entry: file('readme.md'), depth: 0, root: ROOT }
     ])
   })
 
@@ -78,18 +83,19 @@ describe('visibleRows', () => {
         '': [dir('docs'), file('readme.md')],
         docs: [file('docs/a.md')]
       }),
-      new Set(['docs'])
+      new Set(['docs']),
+      ROOT
     )
     expect(rows).toEqual([
-      { entry: dir('docs'), depth: 0 },
-      { entry: file('docs/a.md'), depth: 1 },
-      { entry: file('readme.md'), depth: 0 }
+      { entry: dir('docs'), depth: 0, root: ROOT },
+      { entry: file('docs/a.md'), depth: 1, root: ROOT },
+      { entry: file('readme.md'), depth: 0, root: ROOT }
     ])
   })
 
   it('раскрытый, но ещё не загруженный каталог строк не даёт', () => {
-    const rows = visibleRows(tree({ '': [dir('docs')] }), new Set(['docs']))
-    expect(rows).toEqual([{ entry: dir('docs'), depth: 0 }])
+    const rows = visibleRows(tree({ '': [dir('docs')] }), new Set(['docs']), ROOT)
+    expect(rows).toEqual([{ entry: dir('docs'), depth: 0, root: ROOT }])
   })
 
   it('раскрывает несколько уровней подряд', () => {
@@ -99,7 +105,8 @@ describe('visibleRows', () => {
         a: [dir('a/b')],
         'a/b': [file('a/b/c.md')]
       }),
-      new Set(['a', 'a/b'])
+      new Set(['a', 'a/b']),
+      ROOT
     )
     expect(rows.map(row => [row.entry.path, row.depth])).toEqual([
       ['a', 0],
@@ -115,9 +122,31 @@ describe('visibleRows', () => {
         a: [dir('a/b')],
         'a/b': [file('a/b/c.md')]
       }),
-      new Set(['a/b'])
+      new Set(['a/b']),
+      ROOT
     )
     expect(rows.map(row => row.entry.path)).toEqual(['a'])
+  })
+})
+
+describe('сортировка дерева (§4.6)', () => {
+  it('нормализует значение сортировки из настроек', () => {
+    expect(normalizeSortBy('modified')).toBe('modified')
+    expect(normalizeSortBy('created')).toBe('created')
+    expect(normalizeSortBy('mtime')).toBe('title')
+    expect(normalizeSortBy(undefined)).toBe('title')
+  })
+
+  it('перебирает порядки по кругу', () => {
+    expect(nextSort('title')).toBe('modified')
+    expect(nextSort('modified')).toBe('created')
+    expect(nextSort('created')).toBe('title')
+  })
+
+  it('подписывает кнопку сортировки', () => {
+    expect(sortLabel('title', false)).toBe('имя ↑')
+    expect(sortLabel('modified', true)).toBe('изменён ↓')
+    expect(sortLabel('created', false)).toBe('создан ↑')
   })
 })
 

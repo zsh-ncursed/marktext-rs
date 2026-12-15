@@ -21,7 +21,7 @@ import {
   type MatchRange,
   type SearchQuery
 } from './search'
-import { absolutePath, parseEntries, visibleRows, type TreeEntry } from './tree'
+import { absolutePath, normalizeSortBy, parseEntries, sortLabel, visibleRows, type SortBy, type TreeRow, type TreeEntry } from './tree'
 import { imageDestination, type ImageTarget } from './wysiwyg'
 import {
   columnAt,
@@ -1451,6 +1451,7 @@ function boot(): void {
   const sidebarEl = document.getElementById('sidebar')
   const filesTab = document.getElementById('sidebar-files-tab')
   const searchTab = document.getElementById('sidebar-search-tab')
+  const sortButton = document.getElementById('sidebar-sort')
   const filesPanel = document.getElementById('sidebar-files')
   const searchPanel = document.getElementById('sidebar-search')
   const treeEl = document.getElementById('tree')
@@ -1466,6 +1467,9 @@ function boot(): void {
   let projectRoot: string | null = null
   /** Скрытые файлы и служебные каталоги в дереве не показываем. */
   const treeOptions = { showHidden: false }
+  /** Сортировка дерева (§4.6): режим кнопки в шапке панели; живёт в prefs. */
+  let treeSortBy: SortBy = 'title'
+  let treeSortDesc = false
   /** Загруженные каталоги по относительному пути; `''` — корень проекта. */
   const treeChildren = new Map<string, TreeEntry[]>()
   /** Раскрытые каталоги: раскрытие живёт до смены проекта. */
@@ -1473,15 +1477,16 @@ function boot(): void {
   /** Плоский список файлов для quick open; `null` — ещё не запрашивали. */
   let quickFiles: string[] | null = null
 
-  const treeRow = (entry: TreeEntry, depth: number): HTMLElement => {
-    const row = document.createElement('div')
+  const treeRow = (row: TreeRow): HTMLElement => {
+    const { entry, depth } = row
+    const element = document.createElement('div')
     const open = treeExpanded.has(entry.path)
-    row.className = entry.dir ? 'tree-row tree-dir' : 'tree-row tree-file'
-    row.dataset.path = entry.path
-    row.setAttribute('role', 'treeitem')
-    row.title = entry.path
-    row.style.paddingLeft = `${4 + depth * 12}px`
-    if (entry.dir) row.setAttribute('aria-expanded', String(open))
+    element.className = entry.dir ? 'tree-row tree-dir' : 'tree-row tree-file'
+    element.dataset.path = entry.path
+    element.setAttribute('role', 'treeitem')
+    element.title = entry.path
+    element.style.paddingLeft = `${4 + depth * 12}px`
+    if (entry.dir) element.setAttribute('aria-expanded', String(open))
 
     const twisty = document.createElement('span')
     twisty.className = 'tree-twisty'
@@ -1489,25 +1494,26 @@ function boot(): void {
     const name = document.createElement('span')
     name.className = 'tree-name'
     name.textContent = entry.name
-    row.append(twisty, name)
+    element.append(twisty, name)
 
-    row.addEventListener('click', () => {
+    element.addEventListener('click', () => {
       if (entry.dir) void toggleDir(entry.path)
       else void openTreeFile(entry.path)
     })
-    row.addEventListener('contextmenu', event => {
+    element.addEventListener('contextmenu', event => {
       event.preventDefault()
       openTreeMenu(entry, event.clientX, event.clientY)
     })
-    return row
+    return element
   }
 
   const renderTree = (): void => {
     if (!treeEl) return
     treeEl.replaceChildren()
     if (treeEmptyEl) treeEmptyEl.hidden = projectRoot !== null
+    if (sortButton) sortButton.textContent = sortLabel(treeSortBy, treeSortDesc)
     if (!projectRoot) return
-    treeEl.append(...visibleRows(treeChildren, treeExpanded).map(row => treeRow(row.entry, row.depth)))
+    treeEl.append(...visibleRows(treeChildren, treeExpanded, projectRoot).map(treeRow))
   }
 
   /** Дочитывает один каталог: дерево раскрывается по уровням, а не целиком. */
@@ -1953,6 +1959,26 @@ function boot(): void {
   document.getElementById('sidebar-files-tab')?.addEventListener('click', () => selectSidebarTab('files'))
   document.getElementById('sidebar-search-tab')?.addEventListener('click', () => selectSidebarTab('search'))
   document.getElementById('sidebar-open')?.addEventListener('click', () => void openProject())
+
+  // Кнопка сортировки дерева (§4.6): шесть состояний по кругу —
+  // (имя/изменён/создан) × (вверх/вниз). Ядро читает prefs при каждом
+  // запросе дерева, поэтому достаточно перечитать его.
+  const SORT_CYCLES: ReadonlyArray<readonly [SortBy, boolean]> = [
+    ['title', false],
+    ['title', true],
+    ['modified', false],
+    ['modified', true],
+    ['created', false],
+    ['created', true]
+  ]
+  sortButton?.addEventListener('click', () => {
+    const index = SORT_CYCLES.findIndex(([by, desc]) => by === treeSortBy && desc === treeSortDesc)
+    const [nextBy, nextDesc] = SORT_CYCLES[(index + 1) % SORT_CYCLES.length]
+    treeSortBy = nextBy
+    treeSortDesc = nextDesc
+    savePrefs({ fileSortBy: nextBy, fileSortOrder: nextDesc ? 'desc' : 'asc' })
+    void reloadTree()
+  })
   for (const [id, option] of [
     ['project-search-case', 'caseSensitive'],
     ['project-search-word', 'wholeWord'],
@@ -2567,9 +2593,13 @@ function boot(): void {
       defaultOpenMode?: string | null
       autoSave?: boolean | null
       autoSaveDelay?: number | null
+      fileSortBy?: string | null
+      fileSortOrder?: string | null
     }
     defaultOpenMode = normalizeOpenMode(prefs.defaultOpenMode)
     autoSave = prefs.autoSave === true
+    treeSortBy = normalizeSortBy(prefs.fileSortBy)
+    treeSortDesc = prefs.fileSortOrder === 'desc'
     if (typeof prefs.autoSaveDelay === 'number' && prefs.autoSaveDelay >= 500) {
       autoSaveDelay = prefs.autoSaveDelay
     }

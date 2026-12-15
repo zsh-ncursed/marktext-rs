@@ -97,23 +97,24 @@ export function rootEntry(root: TreeRoot): TreeEntry {
 
 /**
  * Видимые строки одного корня. Корень раскрыт всегда, остальные каталоги —
- * только если их абсолютный путь есть в `expanded` и каталог уже загружен.
+ * только если их относительный путь есть в `expanded` и каталог уже загружен.
  * Незагруженный раскрытый каталог просто не даёт строк: их принесёт
- * следующий запрос к ядру.
+ * следующий запрос к ядру. `root` — корень проекта: он уходит в каждую строку,
+ * чтобы операции (перемещение между проектами) знали, откуда строка.
+ * Каталоги уже отсортированы ядром; сортировку кнопка меняет через prefs.
  */
 export function visibleRows(
   children: ReadonlyMap<string, TreeEntry[]>,
   expanded: ReadonlySet<string>,
   root: string,
-  dir = root,
+  dir = '',
   depth = 0
 ): TreeRow[] {
   const rows: TreeRow[] = []
   for (const entry of children.get(dir) ?? []) {
     rows.push({ entry, depth, root })
-    const abs = absolutePath(root, entry.path)
-    if (entry.dir && expanded.has(abs)) {
-      rows.push(...visibleRows(children, expanded, root, abs, depth + 1))
+    if (entry.dir && expanded.has(entry.path)) {
+      rows.push(...visibleRows(children, expanded, root, entry.path, depth + 1))
     }
   }
   return rows

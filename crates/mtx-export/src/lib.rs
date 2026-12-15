@@ -439,7 +439,7 @@ mod tests {
     #[test]
     fn embed_images_inlines_local_files() {
         let dir = img_dir("images");
-        std::fs::write(dir.join("pic.png"), &[0x89, b'P', b'N', b'G', 1, 2, 3])
+        std::fs::write(dir.join("pic.png"), [0x89, b'P', b'N', b'G', 1, 2, 3])
             .expect("миниатюрный png");
         let body = r#"<p><img src="pic.png" alt="a"></p>"#;
         let out = embed_images(body, &dir);
