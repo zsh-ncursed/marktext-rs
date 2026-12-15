@@ -207,12 +207,14 @@ pub fn decode(bytes: &[u8]) -> Decoded {
 
 fn decode_utf16(bytes: &[u8], little_endian: bool) -> String {
     let units: Vec<u16> = bytes
-        .chunks_exact(2)
+        .as_chunks::<2>()
+        .0
+        .iter()
         .map(|pair| {
             if little_endian {
-                u16::from_le_bytes([pair[0], pair[1]])
+                u16::from_le_bytes(*pair)
             } else {
-                u16::from_be_bytes([pair[0], pair[1]])
+                u16::from_be_bytes(*pair)
             }
         })
         .collect();
@@ -221,11 +223,11 @@ fn decode_utf16(bytes: &[u8], little_endian: bool) -> String {
 
 fn decode_utf32(bytes: &[u8], little_endian: bool) -> String {
     let mut out = String::new();
-    for chunk in bytes.chunks_exact(4) {
+    for chunk in bytes.as_chunks::<4>().0 {
         let value = if little_endian {
-            u32::from_le_bytes([chunk[0], chunk[1], chunk[2], chunk[3]])
+            u32::from_le_bytes(*chunk)
         } else {
-            u32::from_be_bytes([chunk[0], chunk[1], chunk[2], chunk[3]])
+            u32::from_be_bytes(*chunk)
         };
         if let Some(ch) = char::from_u32(value) {
             out.push(ch);
