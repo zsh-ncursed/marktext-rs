@@ -92,47 +92,45 @@
     <div id="shell">
       <header id="titlebar">
         <div id="tabs" role="tablist" aria-label="Вкладки"></div>
-        <button id="new-tab" type="button" title="Новая вкладка (Ctrl+T)" aria-label="Новая вкладка">+</button>
-        <span id="status">запуск…</span>
+        <button id="new-tab" type="button" data-i18n-title="dialog.newTabTitle">+</button>
+        <span id="status" data-i18n="app.starting">запуск…</span>
         <div id="win-controls">
-          <button id="win-min" type="button" title="Свернуть" aria-label="Свернуть">–</button>
-          <button id="win-max" type="button" title="Развернуть" aria-label="Развернуть">□</button>
-          <button id="win-close" type="button" title="Закрыть окно" aria-label="Закрыть окно">×</button>
+          <button id="win-min" type="button" data-i18n-title="aria.minimize">–</button>
+          <button id="win-max" type="button" data-i18n-title="aria.maximize">□</button>
+          <button id="win-close" type="button" data-i18n-title="aria.closeWindow">×</button>
         </div>
       </header>
       <div id="workspace">
         <aside id="sidebar" aria-label="Боковая панель" hidden>
           <div id="sidebar-head" role="tablist" aria-label="Боковая панель">
             <button id="sidebar-files-tab" type="button" role="tab" aria-selected="true"
-                    aria-controls="sidebar-files">Файлы</button>
+                    aria-controls="sidebar-files" data-i18n="aria.sidebarFiles">Файлы</button>
             <button id="sidebar-search-tab" type="button" role="tab" aria-selected="false"
-                    aria-controls="sidebar-search">Поиск</button>
-            <button id="sidebar-sort" type="button" title="Сортировка: имя, изменён, создан; ↑/↓"
-                    aria-label="Сортировка дерева">имя ↑</button>
-            <button id="sidebar-open" type="button" title="Открыть папку… (Ctrl+Shift+O)"
-                    aria-label="Открыть папку">…</button>
+                    aria-controls="sidebar-search" data-i18n="aria.sidebarSearch">Поиск</button>
+            <button id="sidebar-sort" type="button" data-i18n-title="dialog.sort">имя ↑</button>
+            <button id="sidebar-open" type="button" data-i18n-title="dialog.openFolderTitle">…</button>
           </div>
           <div id="sidebar-files" role="tabpanel" aria-labelledby="sidebar-files-tab">
             <p id="tree-root" class="sidebar-hint" title=""></p>
             <div id="tree" role="tree" aria-label="Файлы проекта"></div>
-            <p id="tree-empty" class="sidebar-hint">Папка не открыта</p>
+            <p id="tree-empty" class="sidebar-hint" data-i18n="dialog.sidebarHint">Папка не открыта</p>
           </div>
           <div id="sidebar-search" role="tabpanel" aria-labelledby="sidebar-search-tab" hidden>
             <div id="project-search-box">
-              <input id="project-search-input" type="text" placeholder="Искать в папке" autocomplete="off"
-                     spellcheck="false" aria-label="Искать в папке" />
+              <input id="project-search-input" type="text" data-i18n-placeholder="dialog.searchPlaceholder"
+                     autocomplete="off" spellcheck="false" aria-label="Искать в папке" />
               <div id="project-search-options">
-                <button id="project-search-case" type="button" class="find-toggle" title="Учитывать регистр"
+                <button id="project-search-case" type="button" class="find-toggle" data-i18n-title="dialog.searchCase"
                         aria-pressed="false">Aa</button>
-                <button id="project-search-word" type="button" class="find-toggle" title="Слово целиком"
+                <button id="project-search-word" type="button" class="find-toggle" data-i18n-title="dialog.searchWord"
                         aria-pressed="false">Сл</button>
-                <button id="project-search-hidden" type="button" class="find-toggle" title="Искать в скрытых файлах"
+                <button id="project-search-hidden" type="button" class="find-toggle" data-i18n-title="dialog.searchHidden"
                         aria-pressed="false">скр</button>
               </div>
             </div>
             <div id="project-search-status" hidden>
               <span id="project-search-summary" aria-live="polite"></span>
-              <button id="project-search-cancel" type="button" title="Остановить поиск">Стоп</button>
+              <button id="project-search-cancel" type="button" data-i18n-title="dialog.searchStop" data-i18n="dialog.searchStopShort">Стоп</button>
             </div>
             <div id="project-search-results" role="tree" aria-label="Результаты поиска"></div>
           </div>
@@ -141,28 +139,28 @@
         <main id="surface"><div id="editor" aria-label="Редактор Markdown"></div></main>
         <div id="find" hidden>
           <div id="find-row">
-            <input id="find-input" type="text" placeholder="Найти" autocomplete="off" spellcheck="false"
-                   aria-label="Найти" />
+            <input id="find-input" type="text" data-i18n-placeholder="dialog.findPlaceholder" autocomplete="off"
+                   spellcheck="false" aria-label="Найти" />
             <span id="find-count" aria-live="polite"></span>
-            <button id="find-case" type="button" class="find-toggle" title="Учитывать регистр" aria-pressed="false">Aa</button>
-            <button id="find-word" type="button" class="find-toggle" title="Слово целиком" aria-pressed="false">Сл</button>
-            <button id="find-regex" type="button" class="find-toggle" title="Регулярное выражение" aria-pressed="false">.*</button>
-            <button id="find-prev" type="button" title="Предыдущее (Shift+F3)" aria-label="Предыдущее">↑</button>
-            <button id="find-next" type="button" title="Следующее (F3)" aria-label="Следующее">↓</button>
-            <button id="find-close" type="button" title="Закрыть (Esc)" aria-label="Закрыть поиск">×</button>
+            <button id="find-case" type="button" class="find-toggle" data-i18n-title="dialog.searchCase" aria-pressed="false">Aa</button>
+            <button id="find-word" type="button" class="find-toggle" data-i18n-title="dialog.searchWord" aria-pressed="false">Сл</button>
+            <button id="find-regex" type="button" class="find-toggle" data-i18n-title="dialog.searchRegex" aria-pressed="false">.*</button>
+            <button id="find-prev" type="button" data-i18n-title="cmd.edit.findPrevious">↑</button>
+            <button id="find-next" type="button" data-i18n-title="cmd.edit.findNext">↓</button>
+            <button id="find-close" type="button" data-i18n-title="aria.findClose">×</button>
           </div>
           <div id="find-replace-row">
-            <input id="find-replacement" type="text" placeholder="Заменить на" autocomplete="off" spellcheck="false"
-                   aria-label="Заменить на" />
-            <button id="find-replace" type="button" title="Заменить">Заменить</button>
-            <button id="find-replace-all" type="button" title="Заменить всё">Всё</button>
+            <input id="find-replacement" type="text" data-i18n-placeholder="dialog.findReplace" autocomplete="off"
+                   spellcheck="false" aria-label="Заменить на" />
+            <button id="find-replace" type="button" data-i18n="dialog.replace">Заменить</button>
+            <button id="find-replace-all" type="button" data-i18n="dialog.replaceAll">Всё</button>
           </div>
         </div>
       </div>
     </div>
     <div id="palette" hidden>
       <div id="palette-panel" role="dialog" aria-modal="true" aria-label="Команда-палитра">
-        <input id="palette-input" type="text" placeholder="Команда…" autocomplete="off" spellcheck="false"
+        <input id="palette-input" type="text" data-i18n-placeholder="cmd.view.commandPalette" autocomplete="off" spellcheck="false"
                role="combobox" aria-expanded="true" aria-controls="palette-list" aria-autocomplete="list"
                aria-label="Поиск команды" />
         <div id="palette-list" role="listbox" aria-label="Команды"></div>
@@ -171,7 +169,7 @@
     </div>
     <div id="quickopen" hidden>
       <div id="quickopen-panel" role="dialog" aria-modal="true" aria-label="Быстрое открытие файла">
-        <input id="quickopen-input" type="text" placeholder="Имя файла…" autocomplete="off" spellcheck="false"
+        <input id="quickopen-input" type="text" data-i18n-placeholder="cmd.file.quickOpen" autocomplete="off" spellcheck="false"
                role="combobox" aria-expanded="true" aria-controls="quickopen-list" aria-autocomplete="list"
                aria-label="Имя файла" />
         <div id="quickopen-list" role="listbox" aria-label="Файлы"></div>
@@ -182,50 +180,50 @@
     <div id="insert-menu" class="context-menu" role="menu" hidden></div>
     <div id="rename" hidden>
       <form id="rename-form">
-        <label for="rename-input">Новое имя файла</label>
-        <input id="rename-input" name="name" autocomplete="off" spellcheck="false" />
+        <label for="rename-input" data-i18n="dialog.renameLabel">Новое имя файла</label>
+        <input id="rename-input" name="name" data-i18n-placeholder="dialog.renamePlaceholder" autocomplete="off" spellcheck="false" />
         <div id="rename-actions">
-          <button id="rename-cancel" type="button">Отмена</button>
-          <button type="submit">Переименовать</button>
+          <button id="rename-cancel" type="button" data-i18n="dialog.cancel">Отмена</button>
+          <button type="submit" data-i18n="dialog.confirm">Переименовать</button>
         </div>
       </form>
     </div>
     <div id="image-dialog" hidden>
       <form id="image-form">
-        <label for="image-input">Путь или URL картинки</label>
+        <label for="image-input" data-i18n="dialog.imageLabel">Путь или URL картинки</label>
         <input id="image-input" name="path" autocomplete="off" spellcheck="false" />
         <div id="image-actions">
-          <button id="image-pick" type="button">Выбрать файл…</button>
-          <button id="image-cancel" type="button">Отмена</button>
-          <button type="submit">Сохранить</button>
+          <button id="image-pick" type="button" data-i18n="dialog.imagePick">Выбрать файл…</button>
+          <button id="image-cancel" type="button" data-i18n="dialog.cancel">Отмена</button>
+          <button type="submit" data-i18n="dialog.ok">Сохранить</button>
         </div>
       </form>
     </div>
     <div id="export-dialog" hidden>
       <form id="export-form">
-        <label for="export-format">Формат</label>
+        <label for="export-format" data-i18n="dialog.exportFormat">Формат</label>
         <select id="export-format">
-          <option value="html">Styled HTML</option>
-          <option value="plain">Plain HTML</option>
+          <option value="html" data-i18n="dialog.exportStyled">Styled HTML</option>
+          <option value="plain" data-i18n="dialog.exportPlain">Plain HTML</option>
           <option value="pdf">PDF</option>
         </select>
         <div id="export-pdf-options">
           <div>
-            <label for="export-page">Страница</label>
+            <label for="export-page" data-i18n="dialog.exportPage">Страница</label>
             <select id="export-page">
               <option value="a4">A4</option>
               <option value="letter">Letter</option>
             </select>
           </div>
           <div>
-            <label for="export-orientation">Ориентация</label>
+            <label for="export-orientation" data-i18n="dialog.exportOrientation">Ориентация</label>
             <select id="export-orientation">
-              <option value="portrait">Книжная</option>
-              <option value="landscape">Альбомная</option>
+              <option value="portrait" data-i18n="dialog.exportPortrait">Книжная</option>
+              <option value="landscape" data-i18n="dialog.exportLandscape">Альбомная</option>
             </select>
           </div>
           <div>
-            <label for="export-margin">Поля</label>
+            <label for="export-margin" data-i18n="dialog.exportMargin">Поля</label>
             <select id="export-margin">
               <option value="10">10 мм</option>
               <option value="20">20 мм</option>
@@ -233,15 +231,15 @@
             </select>
           </div>
         </div>
-        <label for="export-theme">Тема страницы</label>
+        <label for="export-theme" data-i18n="dialog.exportTheme">Тема страницы</label>
         <select id="export-theme">
-          <option value="auto">Как в системе</option>
-          <option value="light">Светлая</option>
-          <option value="dark">Тёмная</option>
+          <option value="auto" data-i18n="dialog.exportSystem">Как в системе</option>
+          <option value="light" data-i18n="dialog.exportLight">Светлая</option>
+          <option value="dark" data-i18n="dialog.exportDark">Тёмная</option>
         </select>
         <div id="export-actions">
-          <button id="export-cancel" type="button">Отмена</button>
-          <button type="submit">Экспортировать</button>
+          <button id="export-cancel" type="button" data-i18n="dialog.cancel">Отмена</button>
+          <button type="submit" data-i18n="dialog.export">Экспортировать</button>
         </div>
       </form>
     </div>

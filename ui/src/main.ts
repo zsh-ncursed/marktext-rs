@@ -12,6 +12,7 @@ import { LatencyMeter } from './latency'
 import { DEFAULT_MODES, normalizeOpenMode, type ViewModes } from './modes'
 import { extractOutline } from './outline'
 import { flattenCatalog, moveSelection, rankItems, type PaletteItem } from './palette'
+import { applyLocale, locale, t } from './i18n'
 import { baseName, dirName, parseFiles, rankFiles } from './quickopen'
 import {
   expandReplacement,
@@ -160,6 +161,14 @@ function boot(): void {
     document.body.textContent = 'Нет моста IPC: страница открыта вне marktext-rs.'
     return
   }
+
+  // Каталог локалей (§4.11): применяется сразу, пока идут остальные инициализации.
+  void send('ui.locale').then(reply => {
+    if (!reply.error && reply.ok) {
+      const payload = reply.ok as { language: string; strings: Record<string, string> }
+      applyLocale(payload.language, payload.strings)
+    }
+  })
 
   // Диагностические режимы грузятся динамически и не попадают в стартовый чанк.
   const mode = new URLSearchParams(location.search)
@@ -2000,18 +2009,21 @@ function boot(): void {
   const paletteEmpty = document.getElementById('palette-empty')
 
   let catalog: PaletteItem[] = []
+  let catalogLocale = ''
   let shown: PaletteItem[] = []
   let shownIndex = 0
 
-  /** Каталог запрашивается один раз: из него же строится нативное меню. */
+  /** Каталог запрашивается один раз на язык: из него же строится нативное меню. */
   const loadCatalog = async (): Promise<void> => {
-    if (catalog.length > 0) return
+    const language = locale()
+    if (catalog.length > 0 && catalogLocale === language) return
     const reply = await send('commands.catalog')
     if (reply.error) {
       showStatus(`каталог команд: ${describe(reply)}`)
       return
     }
     catalog = flattenCatalog(reply.ok)
+    catalogLocale = language
   }
 
   const markPaletteSelection = (): void => {
@@ -2237,6 +2249,20 @@ function boot(): void {
       case 'theme.light': applyTheme('light'); savePrefs({ theme: 'light' }); break
       case 'theme.dark': applyTheme('dark'); savePrefs({ theme: 'dark' }); break
       case 'theme.system': applyTheme('system'); savePrefs({ theme: 'system' }); break
+      case 'language.ru':
+      case 'language.en': {
+        const language = id.slice('language.'.length)
+        savePrefs({ language })
+        // Новый каталог применяется сразу; пункты нативного меню — при запуске.
+        void send('ui.locale', { language }).then(reply => {
+          if (!reply.error && reply.ok) {
+            const payload = reply.ok as { language: string; strings: Record<string, string> }
+            applyLocale(payload.language, payload.strings)
+            showStatus(t('status.langChanged'))
+          }
+        })
+        break
+      }
       case 'window.new': void send('window.new', { paths: [] }); break
       case 'window.close': void requestCloseWindow(); break
       default: log(`неизвестная команда: ${id}`)

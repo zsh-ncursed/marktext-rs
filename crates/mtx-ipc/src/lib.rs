@@ -297,6 +297,8 @@ pub enum Kind {
         word_wrap_in_toc: Option<bool>,
         /// Показывать скрытые файлы в дереве.
         tree_show_hidden: Option<bool>,
+        /// Язык интерфейса (§4.11): `ru` | `en`.
+        language: Option<String>,
     },
     /// Диагностическая строка интерфейса в журнал ядра (`MTX_TRACE=1`).
     UiLog {
@@ -316,6 +318,9 @@ pub enum Kind {
     },
     /// Каталог команд для палитры (§7.5): подписи, группы и сочетания.
     CommandsCatalog,
+    /// Каталог локалей интерфейса (§4.11): UI запрашивает его при старте и
+    /// при смене языка, чтобы применить тексты без перезапуска.
+    LocaleCatalog { language: Option<String> },
     /// Выполнить команду по идентификатору. Палитра идёт тем же путём, что и
     /// меню: решение «ядро или интерфейс» принимает `Host::dispatch`.
     CommandRun {
@@ -564,6 +569,7 @@ pub fn parse(raw: &str) -> Parsed {
                 .params
                 .get("treeShowHidden")
                 .and_then(Value::as_bool),
+            language: optional_text(&request.params, "language"),
         },
         "ui.log" => match text(&request.params, "message") {
             Ok(message) => Kind::UiLog { message },
@@ -693,6 +699,9 @@ pub fn parse(raw: &str) -> Parsed {
             payload: request.params.clone(),
         },
         "commands.catalog" => Kind::CommandsCatalog,
+        "ui.locale" => Kind::LocaleCatalog {
+            language: optional_text(&request.params, "language"),
+        },
         "command.run" => match text(&request.params, "id") {
             Ok(id) => Kind::CommandRun { id },
             Err(mut reply) => {
@@ -864,12 +873,26 @@ mod tests {
                 toc_position: None,
                 word_wrap_in_toc: None,
                 tree_show_hidden: None,
+                language: None,
             }
         );
         let Parsed::Command(command) = parse(r#"{"id":4,"method":"ui.prefs.get"}"#) else {
             panic!("ожидалась команда");
         };
         assert_eq!(command.kind, Kind::UiPrefsGet);
+    }
+
+    #[test]
+    fn parses_locale_catalog() {
+        let Parsed::Command(command) = parse(r#"{"id":5,"method":"ui.locale","params":{"language":"en"}}"#)
+        else {
+            panic!("ожидалась команда");
+        };
+        assert_eq!(command.kind, Kind::LocaleCatalog { language: Some("en".into()) });
+        let Parsed::Command(command) = parse(r#"{"id":6,"method":"ui.locale"}"#) else {
+            panic!("ожидалась команда");
+        };
+        assert_eq!(command.kind, Kind::LocaleCatalog { language: None });
     }
 
     #[test]

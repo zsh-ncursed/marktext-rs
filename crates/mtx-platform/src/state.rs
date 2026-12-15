@@ -37,6 +37,8 @@ pub struct Prefs {
     pub word_wrap_in_toc: Option<bool>,
     /// Показывать скрытые файлы в дереве.
     pub tree_show_hidden: Option<bool>,
+    /// Язык интерфейса (§4.11): `ru` | `en`.
+    pub language: Option<String>,
 }
 
 impl Prefs {
@@ -99,6 +101,11 @@ impl Prefs {
             .map(str::to_owned);
         let word_wrap_in_toc = value.get("wordWrapInToc").and_then(Value::as_bool);
         let tree_show_hidden = value.get("treeShowHidden").and_then(Value::as_bool);
+        let language = value
+            .get("language")
+            .and_then(Value::as_str)
+            .filter(|lang| matches!(*lang, "ru" | "en"))
+            .map(str::to_owned);
         Self {
             theme,
             tabs,
@@ -116,6 +123,7 @@ impl Prefs {
             toc_position,
             word_wrap_in_toc,
             tree_show_hidden,
+            language,
         }
     }
 
@@ -137,6 +145,7 @@ impl Prefs {
             "tocPosition": self.toc_position,
             "wordWrapInToc": self.word_wrap_in_toc,
             "treeShowHidden": self.tree_show_hidden,
+            "language": self.language,
         })
         .to_string()
     }
@@ -187,6 +196,7 @@ mod tests {
             toc_position: Some("right".into()),
             word_wrap_in_toc: Some(true),
             tree_show_hidden: Some(true),
+            language: Some("en".into()),
         };
         assert_eq!(Prefs::parse(&prefs.to_json()), prefs);
     }

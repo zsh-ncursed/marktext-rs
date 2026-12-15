@@ -21,6 +21,7 @@ pub struct Item {
 }
 
 pub struct Group {
+    pub key: &'static str,
     pub title: &'static str,
     /// Пункты в порядке меню; `None` — разделитель.
     pub entries: &'static [Option<Item>],
@@ -39,6 +40,7 @@ const CTRL_SHIFT: Modifiers = Modifiers::CONTROL.union(Modifiers::SHIFT);
 
 pub const GROUPS: &[Group] = &[
     Group {
+        key: "menu.file",
         title: "Файл",
         entries: &[
             cmd(
@@ -92,6 +94,7 @@ pub const GROUPS: &[Group] = &[
         ],
     },
     Group {
+        key: "menu.edit",
         title: "Правка",
         entries: &[
             cmd(
@@ -145,6 +148,7 @@ pub const GROUPS: &[Group] = &[
         ],
     },
     Group {
+        key: "menu.paragraph",
         title: "Абзац",
         entries: &[
             cmd("paragraph.h1", "Заголовок 1", None),
@@ -162,6 +166,7 @@ pub const GROUPS: &[Group] = &[
         ],
     },
     Group {
+        key: "menu.format",
         title: "Форматирование",
         entries: &[
             cmd(
@@ -190,6 +195,7 @@ pub const GROUPS: &[Group] = &[
         ],
     },
     Group {
+        key: "menu.table",
         title: "Таблица",
         entries: &[
             cmd("table.insert", "Вставить таблицу", None),
@@ -206,6 +212,7 @@ pub const GROUPS: &[Group] = &[
         ],
     },
     Group {
+        key: "menu.window",
         title: "Окно",
         entries: &[
             cmd("window.new", "Новое окно", None),
@@ -214,6 +221,7 @@ pub const GROUPS: &[Group] = &[
         ],
     },
     Group {
+        key: "menu.theme",
         title: "Тема",
         entries: &[
             cmd("theme.light", "Светлая", None),
@@ -222,6 +230,7 @@ pub const GROUPS: &[Group] = &[
         ],
     },
     Group {
+        key: "menu.view",
         title: "Просмотр",
         entries: &[
             cmd(
@@ -254,8 +263,17 @@ pub const GROUPS: &[Group] = &[
         ],
     },
     Group {
+        key: "menu.help",
         title: "Справка",
         entries: &[cmd("help.about", "О программе", None)],
+    },
+    Group {
+        key: "menu.language",
+        title: "Язык",
+        entries: &[
+            cmd("language.ru", "Русский", None),
+            cmd("language.en", "English", None),
+        ],
     },
 ];
 
@@ -295,7 +313,8 @@ fn key_label(code: Code) -> String {
 }
 
 /// Каталог для интерфейса: группы с пунктами и подписями сочетаний.
-pub fn catalog() -> Value {
+/// Заголовки переводятся каталогом локалей (§4.11): `locale` — `ru`/`en`.
+pub fn catalog(locale: &str) -> Value {
     let groups: Vec<Value> = GROUPS
         .iter()
         .map(|group| {
@@ -306,12 +325,12 @@ pub fn catalog() -> Value {
                 .map(|item| {
                     json!({
                         "id": item.id,
-                        "title": item.title,
+                        "title": crate::locales::get_or(locale, &format!("cmd.{}", item.id), item.title),
                         "shortcut": item.accel.map(shortcut),
                     })
                 })
                 .collect();
-            json!({ "title": group.title, "items": items })
+            json!({ "title": crate::locales::get_or(locale, group.key, group.title), "items": items })
         })
         .collect();
     json!({ "groups": groups })
@@ -371,7 +390,7 @@ mod tests {
 
     #[test]
     fn export_command_is_in_the_file_menu() {
-        let catalog = catalog();
+        let catalog = catalog("ru");
         let file = catalog["groups"]
             .as_array()
             .expect("группы")
@@ -389,7 +408,7 @@ mod tests {
 
     #[test]
     fn catalog_json_lists_items_with_shortcuts() {
-        let catalog = catalog();
+        let catalog = catalog("ru");
         let groups = catalog["groups"].as_array().expect("группы");
         assert_eq!(groups.len(), GROUPS.len());
         let view = groups

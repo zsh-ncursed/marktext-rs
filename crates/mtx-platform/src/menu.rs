@@ -22,13 +22,16 @@ pub struct Checks {
 }
 
 impl Checks {
-    fn new() -> Self {
-        let check = |id: &str, text: &str| CheckMenuItem::with_id(id, text, true, false, None);
+    fn new(locale: &str) -> Self {
+        let check = |id: &str, key: &str| {
+            let text = crate::locales::get(locale, key);
+            CheckMenuItem::with_id(id, text, true, false, None)
+        };
         Self {
-            light: check("theme.light", "Светлая"),
-            dark: check("theme.dark", "Тёмная"),
-            system: check("theme.system", "Как в системе"),
-            tabs: check("view.tabs", "Строка вкладок"),
+            light: check("theme.light", "cmd.theme.light"),
+            dark: check("theme.dark", "cmd.theme.dark"),
+            system: check("theme.system", "cmd.theme.system"),
+            tabs: check("view.tabs", "cmd.view.tabs"),
         }
     }
 
@@ -68,14 +71,15 @@ impl Checks {
 }
 
 /// Собирает меню в порядке Mark Text: Файл, Правка, Абзац, Форматирование,
-/// Таблица, Окно, Тема, Просмотр, Справка (§7.1).
-pub fn build() -> (Menu, Checks) {
-    let checks = Checks::new();
+/// Таблица, Окно, Тема, Просмотр, Справка (§7.1). Заголовки — из каталога
+/// локалей (§4.11): `locale` — `ru`/`en`.
+pub fn build(locale: &str) -> (Menu, Checks) {
+    let checks = Checks::new(locale);
     let menu = Menu::new();
     let mut submenus: Vec<Submenu> = Vec::with_capacity(commands::GROUPS.len());
 
     for group in commands::GROUPS {
-        let submenu = Submenu::new(group.title, true);
+        let submenu = Submenu::new(crate::locales::get_or(locale, group.key, group.title), true);
         for entry in group.entries {
             let Some(item) = entry else {
                 submenu
@@ -89,7 +93,13 @@ pub fn build() -> (Menu, Checks) {
                     let accelerator = item
                         .accel
                         .map(|(modifiers, code)| Accelerator::new(modifiers, code));
-                    let entry = MenuItem::with_id(item.id, item.title, true, accelerator);
+                    let key = format!("cmd.{}", item.id);
+                    let entry = MenuItem::with_id(
+                        item.id,
+                        crate::locales::get_or(locale, &key, item.title),
+                        true,
+                        accelerator,
+                    );
                     submenu.append(&entry).expect("пункт меню");
                 }
             }

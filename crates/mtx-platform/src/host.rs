@@ -707,6 +707,7 @@ impl Host {
                         "tocPosition": prefs.toc_position,
                         "wordWrapInToc": prefs.word_wrap_in_toc,
                         "treeShowHidden": prefs.tree_show_hidden,
+                        "language": prefs.language,
                     }),
                 )
             }
@@ -727,6 +728,7 @@ impl Host {
                 toc_position,
                 word_wrap_in_toc,
                 tree_show_hidden,
+                language,
             } => {
                 let mut prefs = self.prefs.borrow_mut();
                 if theme.is_some() {
@@ -783,6 +785,11 @@ impl Host {
                 }
                 if tree_show_hidden.is_some() {
                     prefs.tree_show_hidden = tree_show_hidden;
+                }
+                if let Some(language) = language {
+                    if crate::locales::LANGUAGES.iter().any(|(code, _)| *code == language) {
+                        prefs.language = Some(language);
+                    }
                 }
                 crate::state::save(&prefs);
                 Reply::ok(id, json!({}))
@@ -873,7 +880,19 @@ impl Host {
                 Ok(()) => Reply::ok(id, json!({})),
                 Err(reply) => reply,
             },
-            Kind::CommandsCatalog => Reply::ok(id, crate::commands::catalog()),
+            Kind::CommandsCatalog => {
+                let language = crate::locales::normalize(self.prefs.borrow().language.as_deref());
+                Reply::ok(id, crate::commands::catalog(language))
+            }
+            Kind::LocaleCatalog { language } => {
+                // ui.locale без языка отдаёт каталог текущей локали — UI узнаёт
+                // её и сам решает, менять ли тексты.
+                let current = crate::locales::normalize(self.prefs.borrow().language.as_deref());
+                let requested = language.as_deref().map(|code| crate::locales::normalize(Some(code)));
+                let language = requested.unwrap_or(current);
+                let strings = crate::locales::ui_catalog(language);
+                Reply::ok(id, json!({ "language": language, "strings": strings }))
+            }
             Kind::CommandRun { id: command } => {
                 // Тот же путь, что и у меню: часть команд исполняет ядро,
                 // остальные уходят интерфейсу событием `command.execute`.
