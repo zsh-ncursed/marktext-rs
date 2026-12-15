@@ -11,3 +11,4 @@ docs/bench/
 /packaging/aur/pkg/
 /packaging/aur/*.pkg.tar.*
 .git-msg.tmp
+*.tmp-patch.py
