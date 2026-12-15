@@ -255,6 +255,12 @@ pub enum Kind {
     },
     /// Закрыть процесс после подтверждения в интерфейсе.
     AppQuit,
+    /// Открыть новое окно (§4.5); `paths` — файлы, которые в нём открыть.
+    WindowNew {
+        paths: Vec<String>,
+    },
+    /// Закрыть текущее окно, не завершая процесс (§4.5).
+    WindowClose,
     /// Вопрос о несохранённых правках: сохранить, закрыть без сохранения или отмена.
     CloseDecision {
         message: String,
@@ -425,6 +431,21 @@ pub fn parse(raw: &str) -> Parsed {
             }
         }
         "app.quit" => Kind::AppQuit,
+        "window.new" => Kind::WindowNew {
+            paths: request
+                .params
+                .get("paths")
+                .and_then(Value::as_array)
+                .map(|items| {
+                    items
+                        .iter()
+                        .filter_map(Value::as_str)
+                        .map(str::to_owned)
+                        .collect()
+                })
+                .unwrap_or_default(),
+        },
+        "window.close" => Kind::WindowClose,
         "app.openUrl" => match text(&request.params, "url") {
             Ok(url) => Kind::OpenUrl { url },
             Err(mut reply) => {

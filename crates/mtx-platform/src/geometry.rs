@@ -1,4 +1,8 @@
-//! Геометрия окна между запусками: размер, позиция и признак развёрнутости.
+//! Геометрия окон между запусками: размер и позиция каждого окна (§4.5).
+//!
+//! `window.json` хранит список окон: `[{width,height,x,y}, …]`. Первое окно —
+//! основное; остальные создаются при восстановлении сессии. Старый формат
+//! (один объект) читается как список из одного окна.
 
 use std::fs;
 use std::path::PathBuf;
@@ -44,6 +48,7 @@ impl Geometry {
         })
     }
 
+    #[cfg(test)]
     pub fn to_json(self) -> String {
         json!({
             "width": self.width,
@@ -63,31 +68,63 @@ pub fn path() -> Option<PathBuf> {
     Some(base.join("marktext-rs").join("window.json"))
 }
 
-pub fn load() -> Option<Geometry> {
-    let text = fs::read_to_string(path()?).ok()?;
-    Geometry::parse(&text)
+/// Читает список геометрий окон. Старый формат (один объект) — список из одного.
+pub fn load_all() -> Vec<Geometry> {
+    let Some(path) = path() else {
+        return Vec::new();
+    };
+    let Ok(text) = fs::read_to_string(path) else {
+        return Vec::new();
+    };
+    let Ok(value) = serde_json::from_str::<Value>(&text) else {
+        return Vec::new();
+    };
+    if value.is_array() {
+        return value
+            .as_array()
+            .map(|items| {
+                items
+                    .iter()
+                    .filter_map(|item| Geometry::parse(&item.to_string()))
+                    .collect()
+            })
+            .unwrap_or_default();
+    }
+    Geometry::parse(&text).into_iter().collect()
 }
 
-pub fn save(window: &Window) {
+/// Снимает геометрию окна.
+pub fn capture(window: &Window) -> Geometry {
     let size = window.inner_size().to_logical::<f64>(window.scale_factor());
     let position = window.outer_position().ok();
-    let geometry = Geometry {
+    Geometry {
         width: size.width.round() as i32,
         height: size.height.round() as i32,
         x: position.map(|p| p.x),
         y: position.map(|p| p.y),
-    };
-    write(geometry);
+    }
 }
 
-fn write(geometry: Geometry) {
+/// Сохраняет геометрии всех окон.
+pub fn write_all(geometries: &[Geometry]) {
     let Some(path) = path() else { return };
     if let Some(parent) = path.parent() {
         if fs::create_dir_all(parent).is_err() {
             return;
         }
     }
-    let _ = fs::write(path, geometry.to_json());
+    let items: Vec<Value> = geometries
+        .iter()
+        .map(|geometry| {
+            json!({
+                "width": geometry.width,
+                "height": geometry.height,
+                "x": geometry.x,
+                "y": geometry.y,
+            })
+        })
+        .collect();
+    let _ = fs::write(path, json!(items).to_string());
 }
 
 #[cfg(test)]
@@ -116,5 +153,21 @@ mod tests {
     fn rejects_broken_json() {
         assert_eq!(Geometry::parse("{"), None);
         assert_eq!(Geometry::parse(r#"{"height":800}"#), None);
+    }
+
+    #[test]
+    fn parses_list_of_windows() {
+        let list = r#"[{"width":1200,"height":800,"x":10,"y":20},{"width":900,"height":700}]"#;
+        let value: serde_json::Value = serde_json::from_str(list).expect("json");
+        let items: Vec<Geometry> = value
+            .as_array()
+            .expect("array")
+            .iter()
+            .filter_map(|item| Geometry::parse(&item.to_string()))
+            .collect();
+        assert_eq!(items.len(), 2);
+        assert_eq!(items[0].x, Some(10));
+        assert_eq!(items[1].width, 900);
+        assert_eq!(items[1].x, None);
     }
 }

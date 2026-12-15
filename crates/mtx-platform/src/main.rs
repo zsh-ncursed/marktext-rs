@@ -1,4 +1,8 @@
 //! `marktext-rs` shell: tao window + wry WebView, assets served over `mtx://`.
+//!
+//! §4.5: окон может быть несколько. Каждое окно — своя пара tao-окно + WebView
+//! со своим `Host`, меню и слотом в сессии. `UserEvent` адресуется окну по
+//! `WindowId`; команды меню (muda не сообщает окно) уходят окну в фокусе.
 
 mod commands;
 mod dialog;
@@ -19,31 +23,37 @@ mod state;
 mod webkit;
 
 use std::cell::RefCell;
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::rc::Rc;
-use std::sync::Arc;
-use std::sync::OnceLock;
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use mtx_ipc::Event;
 use tao::dpi::{LogicalSize, PhysicalPosition};
 use tao::event::{Event as TaoEvent, WindowEvent};
-use tao::event_loop::{ControlFlow, EventLoopBuilder};
-
-/// Событие цикла, приходящее не от окна: клик по пункту нативного меню.
-pub(crate) enum UserEvent {
-    Menu(String),
-    /// Пути, переданные вторым запуском работающему экземпляру.
-    Open(Vec<PathBuf>),
-    /// Событие из фоновой нити (поиск по папке): доставляется в WebView.
-    Push(Event),
-    Quit,
-}
+use tao::event_loop::{ControlFlow, EventLoopBuilder, EventLoopProxy, EventLoopWindowTarget};
 use tao::platform::unix::WindowExtUnix;
-use tao::window::WindowBuilder;
+use tao::window::{Window, WindowBuilder, WindowId};
 use wry::{PageLoadEvent, WebViewBuilder, WebViewBuilderExtUnix, WebViewExtUnix};
 
 use host::Host;
+
+/// Событие цикла, приходящее не от окна: клик по пункту меню, файлы, поиск.
+pub(crate) enum UserEvent {
+    /// Пункт меню: muda не сообщает окно, поэтому уходит окну в фокусе.
+    Menu(String),
+    /// Пути, переданные вторым запуском работающему экземпляру.
+    Open(Vec<PathBuf>),
+    /// Событие из фоновой нити (поиск по папке): доставляется в своё окно.
+    Push(WindowId, Event),
+    /// Открыть новое окно (§4.5), при необходимости с файлами.
+    NewWindow(Vec<PathBuf>),
+    /// Закрыть окно по идентификатору (§4.5).
+    CloseWindow(WindowId),
+    /// Завершить процесс.
+    Quit,
+}
 
 /// Process-wide boot clock, shared by every trace line.
 pub(crate) fn boot_clock() -> &'static Instant {
@@ -62,7 +72,7 @@ fn print_usage() {
     println!(
         "marktext-rs {} — редактор Markdown\n\n\
          Использование: marktext-rs [ФАЙЛ…]\n\n\
-         Файлы открываются вкладками. Окно и позиция восстанавливаются\n\
+         Файлы открываются вкладками. Окна и их позиции восстанавливаются\n\
          из ~/.config/marktext-rs/window.json.\n\n\
          Параметры:\n  \
          -h, --help      эта справка\n  \
@@ -71,61 +81,36 @@ fn print_usage() {
     );
 }
 
-fn main() -> wry::Result<()> {
-    mark("process-start");
+/// Одно окно приложения: tao-окно, его Host, меню и слот в сессии.
+struct WindowEntry {
+    host: Rc<Host>,
+    window: Window,
+    /// Меню живёт столько же, сколько окно: его Drop снимает меню с окна.
+    _menu: muda::Menu,
+    slot: usize,
+    last_geometry_save: Instant,
+}
 
-    // Должно случиться до первого обращения к WebKit: он читает переменную
-    // один раз при инициализации GTK.
-    if webkit::disable_dmabuf_on_x11() {
-        mark("dmabuf-disabled");
-    }
-
-    // `--bench` открывает страницу в режиме замеров §9.2 и закрывает окно,
-    // когда WebView пришлёт отчёт. Путь к файлу в этом режиме не читается.
-    let mut bench = false;
-    let mut pastecheck = false;
-    let mut imecheck = false;
-    let mut modescheck = false;
-    for arg in std::env::args_os().skip(1) {
-        match arg.to_str() {
-            Some("--bench") => bench = true,
-            Some("--pastecheck") => pastecheck = true,
-            Some("--imecheck") => imecheck = true,
-            Some("--modescheck") => modescheck = true,
-            Some("--version") | Some("-V") => {
-                println!("marktext-rs {}", env!("CARGO_PKG_VERSION"));
-                return Ok(());
-            }
-            Some("--help") | Some("-h") => {
-                print_usage();
-                return Ok(());
-            }
-            _ => {}
-        }
-    }
-
-    // FR-FILE-1: пути из аргументов открываются сразу, каждый в своей вкладке.
-    let startup: Vec<PathBuf> = std::env::args_os()
-        .skip(1)
-        .filter(|arg| !arg.to_string_lossy().starts_with("--"))
-        .map(|arg| files::arg_path(&arg))
-        .collect();
-
-    // §7.10: файл из второго запуска открывается вкладкой в уже работающем окне.
-    if !startup.is_empty() && single::forward(&startup) {
-        return Ok(());
-    }
-
-    let mut loop_builder = EventLoopBuilder::<UserEvent>::with_user_event();
-    let event_loop = loop_builder.build();
-    let proxy = event_loop.create_proxy();
-    single::listen(proxy.clone());
-    let saved = geometry::load();
+/// Создаёт окно со своим WebView, меню и Host.
+///
+/// `recovered` — снимок вкладок именно этого окна (из сессии), `startup` —
+/// файлы из командной строки, которые открываются вкладками.
+#[allow(clippy::too_many_arguments)]
+fn create_window(
+    target: &EventLoopWindowTarget<UserEvent>,
+    proxy: EventLoopProxy<UserEvent>,
+    roots: Arc<Mutex<images::Roots>>,
+    slot: usize,
+    geometry: Option<geometry::Geometry>,
+    startup: Vec<PathBuf>,
+    recovered: Option<serde_json::Value>,
+    query: &str,
+) -> WindowEntry {
     let mut builder = WindowBuilder::new()
         .with_title("marktext-rs")
         .with_inner_size(LogicalSize::new(1200.0, 800.0))
         .with_min_inner_size(LogicalSize::new(480.0, 320.0));
-    if let Some(saved) = saved {
+    if let Some(saved) = geometry {
         builder = builder.with_inner_size(LogicalSize::new(
             f64::from(saved.width),
             f64::from(saved.height),
@@ -134,20 +119,15 @@ fn main() -> wry::Result<()> {
             builder = builder.with_position(PhysicalPosition::new(x, y));
         }
     }
-    let window = builder.build(&event_loop).expect("window");
+    let window = builder.build(target).expect("window");
     if std::env::var_os("MTX_TRACE").is_some() {
         let size = window.inner_size();
-        eprintln!("[window] {}x{}", size.width, size.height);
+        eprintln!("[window] {}x{} slot={slot}", size.width, size.height);
     }
     mark("window-built");
 
-    // A6: снимок прошлой сессии читается до загрузки страницы и ставится в очередь
-    // раньше файлов из аргументов, чтобы они стали активной вкладкой.
-    let recovered = session::load();
-
-    // Каталоги открытых документов: по ним `mtxfile://` решает, что можно отдать.
-    // Доступен и ядру (при открытии через диалог), и handler'у кастомной схемы.
-    let roots = std::sync::Arc::new(std::sync::Mutex::new(images::Roots::new()));
+    // Каталоги документов этого окна добавляются в общий набор: `mtxfile://`
+    // решает по нему, что можно отдать.
     {
         let mut guard = roots.lock().expect("roots");
         for path in &startup {
@@ -155,7 +135,6 @@ fn main() -> wry::Result<()> {
                 guard.add(dir);
             }
         }
-        // Вкладки восстановления сессии тоже могут ссылаться на локальные картинки.
         if let Some(snapshot) = &recovered {
             if let Some(tabs) = snapshot.get("tabs").and_then(serde_json::Value::as_array) {
                 for tab in tabs {
@@ -168,16 +147,19 @@ fn main() -> wry::Result<()> {
             }
         }
     }
-    let roots_handler = std::sync::Arc::clone(&roots);
+    let roots_handler = Arc::clone(&roots);
 
-    let slot: Rc<RefCell<Option<wry::WebView>>> = Rc::new(RefCell::new(None));
+    let slot_cell: Rc<RefCell<Option<wry::WebView>>> = Rc::new(RefCell::new(None));
     let (app_menu, checks) = menu::build();
+    let window_id = window.id();
     let host = Rc::new(Host::new(
-        Rc::clone(&slot),
+        Rc::clone(&slot_cell),
         window.gtk_window().clone(),
         proxy,
         checks,
         Arc::clone(&roots),
+        window_id,
+        slot,
     ));
 
     let ipc_host = Rc::clone(&host);
@@ -233,17 +215,7 @@ fn main() -> wry::Result<()> {
             load_host.open_paths(&startup, "startup");
             load_host.mark_document_ready();
         })
-        .with_url(if bench {
-            "mtx://localhost/index.html?bench=1"
-        } else if pastecheck {
-            "mtx://localhost/index.html?pastecheck=1"
-        } else if imecheck {
-            "mtx://localhost/index.html?imecheck=1"
-        } else if modescheck {
-            "mtx://localhost/index.html?modescheck=1"
-        } else {
-            "mtx://localhost/index.html"
-        });
+        .with_url(format!("mtx://localhost/index.html{query}"));
 
     // `build(&window)` wraps tao's X11 handle in a second GTK toplevel that never gets
     // mapped properly: the WebView reports its size but WebKit pauses compositing, so the
@@ -256,16 +228,12 @@ fn main() -> wry::Result<()> {
 
     // §7.1: нативное меню (muda) прицеплено к контейнеру tao: строка меню
     // занимает верх, WebView — остальное. Клик уходит в цикл событий.
-    let proxy = event_loop.create_proxy();
-    muda::MenuEvent::set_event_handler(Some(std::sync::Arc::new(move |event: muda::MenuEvent| {
-        let _ = proxy.send_event(UserEvent::Menu(event.id().0.clone()));
-    })));
     app_menu
         .init_for_gtk_window(&window.gtk_window().clone(), Some(container))
         .expect("строка меню GTK");
     mark("menu-built");
 
-    let built = built.build_gtk(container)?;
+    let built = built.build_gtk(container).expect("webview");
 
     // §7.1: drop перехватывается до WebKit, иначе он загрузит файл вместо
     // интерфейса редактора.
@@ -276,47 +244,234 @@ fn main() -> wry::Result<()> {
         });
     }
 
-    *slot.borrow_mut() = Some(built);
+    *slot_cell.borrow_mut() = Some(built);
     mark("webview-built");
 
-    let mut last_geometry_save = Instant::now();
-    event_loop.run(move |event, _, control_flow| {
+    WindowEntry {
+        host,
+        window,
+        _menu: app_menu,
+        slot,
+        last_geometry_save: Instant::now(),
+    }
+}
+
+fn main() -> wry::Result<()> {
+    mark("process-start");
+
+    // Должно случиться до первого обращения к WebKit: он читает переменную
+    // один раз при инициализации GTK.
+    if webkit::disable_dmabuf_on_x11() {
+        mark("dmabuf-disabled");
+    }
+
+    // `--bench` открывает страницу в режиме замеров §9.2 и закрывает окно,
+    // когда WebView пришлёт отчёт. Путь к файлу в этом режиме не читается.
+    let mut bench = false;
+    let mut pastecheck = false;
+    let mut imecheck = false;
+    let mut modescheck = false;
+    let mut windowcheck = false;
+    for arg in std::env::args_os().skip(1) {
+        match arg.to_str() {
+            Some("--bench") => bench = true,
+            Some("--pastecheck") => pastecheck = true,
+            Some("--imecheck") => imecheck = true,
+            Some("--modescheck") => modescheck = true,
+            Some("--windowcheck") => windowcheck = true,
+            Some("--version") | Some("-V") => {
+                println!("marktext-rs {}", env!("CARGO_PKG_VERSION"));
+                return Ok(());
+            }
+            Some("--help") | Some("-h") => {
+                print_usage();
+                return Ok(());
+            }
+            _ => {}
+        }
+    }
+
+    // FR-FILE-1: пути из аргументов открываются сразу, каждый в своей вкладке.
+    let startup: Vec<PathBuf> = std::env::args_os()
+        .skip(1)
+        .filter(|arg| !arg.to_string_lossy().starts_with("--"))
+        .map(|arg| files::arg_path(&arg))
+        .collect();
+
+    // §7.10: файл из второго запуска открывается вкладкой в уже работающем окне.
+    if !startup.is_empty() && single::forward(&startup) {
+        return Ok(());
+    }
+
+    let mut loop_builder = EventLoopBuilder::<UserEvent>::with_user_event();
+    let event_loop = loop_builder.build();
+    let proxy = event_loop.create_proxy();
+    single::listen(proxy.clone());
+
+    // Меню одно на процесс (muda не сообщает окно): клик уходит окну в фокусе.
+    {
+        let menu_proxy = event_loop.create_proxy();
+        muda::MenuEvent::set_event_handler(Some(Arc::new(move |event: muda::MenuEvent| {
+            let _ = menu_proxy.send_event(UserEvent::Menu(event.id().0.clone()));
+        })));
+    }
+
+    let roots = Arc::new(Mutex::new(images::Roots::new()));
+    let saved = geometry::load_all();
+    let recovered = session::load_windows();
+
+    let query = if bench {
+        "?bench=1"
+    } else if pastecheck {
+        "?pastecheck=1"
+    } else if imecheck {
+        "?imecheck=1"
+    } else if modescheck {
+        "?modescheck=1"
+    } else {
+        ""
+    };
+
+    let first = create_window(
+        &event_loop,
+        proxy.clone(),
+        Arc::clone(&roots),
+        0,
+        saved.first().copied(),
+        startup,
+        recovered.first().cloned(),
+        query,
+    );
+
+    let mut windows: HashMap<WindowId, WindowEntry> = HashMap::new();
+    let mut focused: Option<WindowId> = Some(first.window.id());
+    windows.insert(first.window.id(), first);
+
+    // Диагностика §4.5: открывает второе окно и печатает число окон.
+    if windowcheck {
+        let second = create_window(
+            &event_loop,
+            proxy.clone(),
+            Arc::clone(&roots),
+            1,
+            None,
+            Vec::new(),
+            None,
+            "",
+        );
+        eprintln!("[windows] открыто окон: {}", windows.len() + 1);
+        windows.insert(second.window.id(), second);
+    }
+
+    // Следующий свободный слот для нового окна.
+    let mut next_slot: usize = saved.len().max(recovered.len()).max(1);
+
+    event_loop.run(move |event, target, control_flow| {
         *control_flow = ControlFlow::Wait;
         match event {
-            TaoEvent::UserEvent(UserEvent::Menu(id)) => host.dispatch(&id),
-            TaoEvent::UserEvent(UserEvent::Open(paths)) => {
-                host.open_paths(&paths, "second-instance");
+            TaoEvent::UserEvent(UserEvent::Menu(id)) => {
+                let host = focused
+                    .and_then(|window_id| windows.get(&window_id))
+                    .or_else(|| windows.values().next());
+                if let Some(entry) = host {
+                    entry.host.dispatch(&id);
+                }
             }
-            TaoEvent::UserEvent(UserEvent::Push(event)) => {
-                host.push(&event);
+            TaoEvent::UserEvent(UserEvent::Open(paths)) => {
+                let host = focused
+                    .and_then(|window_id| windows.get(&window_id))
+                    .or_else(|| windows.values().next());
+                if let Some(entry) = host {
+                    entry.host.open_paths(&paths, "second-instance");
+                }
+            }
+            TaoEvent::UserEvent(UserEvent::Push(window_id, event)) => {
+                if let Some(entry) = windows.get(&window_id) {
+                    entry.host.push(&event);
+                }
+            }
+            TaoEvent::UserEvent(UserEvent::NewWindow(paths)) => {
+                let slot = next_slot;
+                next_slot += 1;
+                let entry = create_window(
+                    target,
+                    proxy.clone(),
+                    Arc::clone(&roots),
+                    slot,
+                    None,
+                    paths,
+                    None,
+                    "",
+                );
+                focused = Some(entry.window.id());
+                windows.insert(entry.window.id(), entry);
+            }
+            TaoEvent::UserEvent(UserEvent::CloseWindow(window_id)) => {
+                // Интерфейс уже спросил про несохранённые вкладки и подтвердил
+                // закрытие — закрываем это окно, не спрашивая повторно.
+                if let Some(entry) = windows.remove(&window_id) {
+                    session::clear_slot(entry.slot);
+                    if focused == Some(window_id) {
+                        focused = windows.keys().next().copied();
+                    }
+                    if windows.is_empty() {
+                        *control_flow = ControlFlow::Exit;
+                    }
+                }
             }
             TaoEvent::UserEvent(UserEvent::Quit) => {
-                geometry::save(&window);
+                let all: Vec<geometry::Geometry> = windows
+                    .values()
+                    .map(|entry| geometry::capture(&entry.window))
+                    .collect();
+                geometry::write_all(&all);
                 *control_flow = ControlFlow::Exit;
             }
             TaoEvent::WindowEvent {
+                window_id,
+                event: WindowEvent::Focused(true),
+                ..
+            } => {
+                focused = Some(window_id);
+            }
+            TaoEvent::WindowEvent {
+                window_id,
                 event: WindowEvent::Resized(_) | WindowEvent::Moved(_),
                 ..
             } => {
-                if last_geometry_save.elapsed() >= Duration::from_millis(250) {
-                    geometry::save(&window);
-                    last_geometry_save = Instant::now();
+                let due = windows
+                    .get(&window_id)
+                    .map(|entry| entry.last_geometry_save.elapsed() >= Duration::from_millis(250))
+                    .unwrap_or(false);
+                if due {
+                    let all: Vec<geometry::Geometry> = windows
+                        .values()
+                        .map(|entry| geometry::capture(&entry.window))
+                        .collect();
+                    geometry::write_all(&all);
+                    if let Some(entry) = windows.get_mut(&window_id) {
+                        entry.last_geometry_save = Instant::now();
+                    }
                 }
             }
             TaoEvent::WindowEvent {
+                window_id,
                 event: WindowEvent::CloseRequested,
                 ..
             } => {
-                geometry::save(&window);
-                // Интерфейс проверяет несохранённые вкладки и при согласии
-                // вызывает `app.quit`; здесь только решаем, закрывать ли сразу.
-                if !host.request_close() {
-                    *control_flow = ControlFlow::Exit;
+                if let Some(entry) = windows.get(&window_id) {
+                    // Интерфейс проверяет несохранённые вкладки и при согласии
+                    // вызывает `app.quit`; здесь только решаем, закрывать ли сразу.
+                    if !entry.host.request_close() {
+                        session::clear_slot(entry.slot);
+                        windows.remove(&window_id);
+                        if windows.is_empty() {
+                            *control_flow = ControlFlow::Exit;
+                        }
+                    }
                 }
             }
             _ => {}
         }
-        // `app_menu` живёт столько же, сколько цикл: его Drop снимает меню с окна.
-        let _ = &app_menu;
     });
 }

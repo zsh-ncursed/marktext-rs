@@ -2023,6 +2023,30 @@ function boot(): void {
       // иначе окно остаётся живым, но незакрываемым.
       log(`close: ${String(error)}`)
     }
+    // §4.5: закрывается только это окно; процесс завершится, когда окон не останется.
+    void send('window.close')
+  }
+
+  /** Выход из всего приложения (Ctrl+Q): проверяет это окно и завершает процесс. */
+  const requestQuitApp = async (): Promise<void> => {
+    try {
+      const dirty = tabs.filter(tab => tab.dirty)
+      if (dirty.length > 0) {
+        const choice = await askClose(
+          dirty.length === 1
+            ? `Вкладка «${displayName(dirty[0])}» изменена. Выйти из приложения?`
+            : `Несохранённых вкладок: ${dirty.length}. Выйти из приложения?`
+        )
+        if (choice === 'cancel') return
+        if (choice === 'save') {
+          for (const tab of dirty) {
+            if (!(await saveTab(tab))) return
+          }
+        }
+      }
+    } catch (error) {
+      log(`quit: ${String(error)}`)
+    }
     void send('app.quit')
   }
 
@@ -2105,6 +2129,7 @@ function boot(): void {
       case 'theme.light': applyTheme('light'); savePrefs({ theme: 'light' }); break
       case 'theme.dark': applyTheme('dark'); savePrefs({ theme: 'dark' }); break
       case 'theme.system': applyTheme('system'); savePrefs({ theme: 'system' }); break
+      case 'window.new': void send('window.new', { paths: [] }); break
       case 'window.close': void requestCloseWindow(); break
       default: log(`неизвестная команда: ${id}`)
     }
@@ -2163,7 +2188,10 @@ function boot(): void {
         void saveActive(event.shiftKey)
       } else if (lower === 'q' && !event.shiftKey) {
         event.preventDefault()
-        void requestCloseWindow()
+        void requestQuitApp()
+      } else if (lower === 'n' && event.shiftKey) {
+        event.preventDefault()
+        void send('window.new', { paths: [] })
       } else if (lower === 'e' && !event.shiftKey) {
         event.preventDefault()
         toggleSource()
@@ -2224,9 +2252,35 @@ function boot(): void {
     }
     const target = dropTarget(event.clientX, event.clientY)
     clearDropTarget()
-    if (!target || target.pinned !== drag.tab.pinned) return
-    moveTab(tabs.indexOf(drag.tab), tabs.indexOf(target))
+    if (target && target.pinned === drag.tab.pinned) {
+      moveTab(tabs.indexOf(drag.tab), tabs.indexOf(target))
+      return
+    }
+    // §4.5: вкладку вытащили за пределы полосы — открываем её в новом окне.
+    const bar = tabsEl?.getBoundingClientRect()
+    const insideBar =
+      bar &&
+      event.clientY >= bar.top - 8 &&
+      event.clientY <= bar.bottom + 8 &&
+      event.clientX >= bar.left &&
+      event.clientX <= bar.right
+    if (insideBar) return
+    void detachTabToWindow(drag.tab)
   })
+
+  /** Открывает вкладку в новом окне и закрывает её в текущем (§4.5). */
+  const detachTabToWindow = async (tab: Tab): Promise<void> => {
+    const path = tab.path
+    // В новое окно передаём файл, если он сохранён. Несохранённую вкладку
+    // переносить нечем: у неё нет пути, а текст через границу окон не передать.
+    if (!path || tab.dirty) {
+      showStatus('вкладка с несохранёнными правками осталась здесь')
+      return
+    }
+    await send('window.new', { paths: [path] })
+    removeTab(tab)
+    showStatus('вкладка перенесена в новое окно')
+  }
   document.addEventListener('keydown', event => {
     // Палитра и быстрое открытие перехватывают клавиши раньше редактора и поиска.
     if (quickLayer && !quickLayer.hidden) {

@@ -206,6 +206,7 @@ pub const GROUPS: &[Group] = &[
     Group {
         title: "Окно",
         entries: &[
+            cmd("window.new", "Новое окно", None),
             cmd("window.minimize", "Свернуть", None),
             cmd("window.close", "Закрыть окно", None),
         ],

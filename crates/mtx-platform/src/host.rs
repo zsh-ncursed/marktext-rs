@@ -33,6 +33,10 @@ pub struct Host {
     project: RefCell<Option<PathBuf>>,
     /// Флаг отмены текущего поиска по папке.
     search_cancel: RefCell<Option<Arc<AtomicBool>>>,
+    /// Идентификатор окна tao: по нему цикл событий находит нужное окно (§4.5).
+    window_id: tao::window::WindowId,
+    /// Слот окна в сессии: у каждого окна свой снимок вкладок (§4.5).
+    slot: usize,
 }
 
 impl Host {
@@ -42,6 +46,8 @@ impl Host {
         proxy: EventLoopProxy<UserEvent>,
         checks: crate::menu::Checks,
         roots: Arc<Mutex<images::Roots>>,
+        window_id: tao::window::WindowId,
+        slot: usize,
     ) -> Self {
         let prefs = crate::state::load();
         checks.sync(prefs.theme.as_deref(), prefs.tabs);
@@ -56,6 +62,8 @@ impl Host {
             roots,
             project: RefCell::new(None),
             search_cancel: RefCell::new(None),
+            window_id,
+            slot,
         }
     }
 
@@ -462,7 +470,8 @@ impl Host {
         let cancel = Arc::new(AtomicBool::new(false));
         *self.search_cancel.borrow_mut() = Some(Arc::clone(&cancel));
         let proxy = self.proxy.clone();
-        std::thread::spawn(move || run_search(proxy, root, query, options, cancel));
+        let window_id = self.window_id;
+        std::thread::spawn(move || run_search(proxy, window_id, root, query, options, cancel));
         Reply::ok(0, json!({ "started": true }))
     }
 
@@ -568,9 +577,20 @@ impl Host {
             }
             Kind::AppQuit => {
                 // Штатный выход: снимок больше не нужен.
-                crate::session::clear();
+                crate::session::clear_all();
                 let _ = self.proxy.send_event(crate::UserEvent::Quit);
                 Reply::ok(id, json!({}))
+            }
+            Kind::WindowNew { paths } => {
+                let paths: Vec<PathBuf> = paths.into_iter().map(PathBuf::from).collect();
+                let _ = self.proxy.send_event(crate::UserEvent::NewWindow(paths));
+                Reply::ok(id, json!({ "opened": true }))
+            }
+            Kind::WindowClose => {
+                let _ = self
+                    .proxy
+                    .send_event(crate::UserEvent::CloseWindow(self.window_id));
+                Reply::ok(id, json!({ "closing": true }))
             }
             Kind::CloseDecision { message } => self.close_decision(&message),
             Kind::UiPrefsGet => {
@@ -682,7 +702,7 @@ impl Host {
                 }
                 Reply::ok(id, json!({}))
             }
-            Kind::SessionSave { payload } => match crate::session::save(&payload) {
+            Kind::SessionSave { payload } => match crate::session::save_slot(self.slot, &payload) {
                 Ok(()) => Reply::ok(id, json!({})),
                 Err(reply) => reply,
             },
@@ -714,17 +734,22 @@ impl Host {
 /// Сколько файлов с совпадениями отдаём одним событием: реже дёргаем WebView.
 const SEARCH_BATCH_FILES: usize = 16;
 
-fn flush_search(proxy: &EventLoopProxy<UserEvent>, batch: &mut Vec<mtx_ipc::FileHits>) {
+fn flush_search(
+    proxy: &EventLoopProxy<UserEvent>,
+    window_id: tao::window::WindowId,
+    batch: &mut Vec<mtx_ipc::FileHits>,
+) {
     if batch.is_empty() {
         return;
     }
-    let _ = proxy.send_event(UserEvent::Push(Event::search_results(batch)));
+    let _ = proxy.send_event(UserEvent::Push(window_id, Event::search_results(batch)));
     batch.clear();
 }
 
 /// Тело фонового поиска: обход идёт в отдельной нити, наружу — только события.
 fn run_search(
     proxy: EventLoopProxy<UserEvent>,
+    window_id: tao::window::WindowId,
     root: PathBuf,
     query: mtx_search::SearchQuery,
     options: mtx_search::SearchOptions,
@@ -745,17 +770,18 @@ fn run_search(
                 .collect(),
         });
         if batch.len() >= SEARCH_BATCH_FILES {
-            flush_search(&proxy, &mut batch);
+            flush_search(&proxy, window_id, &mut batch);
         }
         true
     });
-    flush_search(&proxy, &mut batch);
-    let _ = proxy.send_event(UserEvent::Push(Event::search_done(
-        mtx_ipc::SearchSummary {
+    flush_search(&proxy, window_id, &mut batch);
+    let _ = proxy.send_event(UserEvent::Push(
+        window_id,
+        Event::search_done(mtx_ipc::SearchSummary {
             scanned: summary.scanned,
             matched: summary.matched,
             hits: summary.hits,
             cancelled: summary.cancelled,
-        },
-    )));
+        }),
+    ));
 }
