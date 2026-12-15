@@ -7,6 +7,7 @@ import { Compartment, EditorState, type Extension } from '@codemirror/state'
 import { EditorView, drawSelection, keymap } from '@codemirror/view'
 
 import { readPastePayload, resolvePaste } from './paste'
+import { modesExtension, DEFAULT_MODES, type ViewModes } from './modes'
 import { searchHighlighting } from './search'
 import { smartTyping } from './smart'
 import { formatToolbar } from './toolbar'
@@ -55,6 +56,8 @@ export interface EditorHandle {
   languageReady: Promise<void>
   /** Включить или выключить WYSIWYG-декорации для текущего состояния. */
   setDecorations(enabled: boolean, compartment?: Compartment): void
+  /** Переключить режимы §4.3 (read-only, focus, typewriter). */
+  setModes(next: ViewModes, compartment?: Compartment): void
 }
 
 export interface TabStateOptions {
@@ -68,6 +71,8 @@ export interface TabDocument {
   state: EditorState
   /** Отдельный Compartment на вкладку: режим исходника переключается по вкладке. */
   decorations: Compartment
+  /** Compartment режимов §4.3: read-only, focus, typewriter. */
+  modes: Compartment
 }
 
 /**
@@ -161,15 +166,18 @@ function decorationExtensions(enabled: boolean, mode: DecorationMode): Extension
  */
 export function createTabState(doc: string, options: TabStateOptions = {}): TabDocument {
   const decorations = new Compartment()
+  const modes = new Compartment()
   const mode = options.decorationMode ?? 'full'
   const extensions = [
     markdown({ extensions: GFM }),
     decorations.of(decorationExtensions(options.decorations ?? true, mode)),
+    modes.of(modesExtension(DEFAULT_MODES)),
     ...baseExtensions(options.pasteAsMarkdown ?? true, options.onChange)
   ]
   return {
     state: EditorState.create({ doc, extensions }),
-    decorations
+    decorations,
+    modes
   }
 }
 
@@ -185,9 +193,11 @@ export function createEditor({
 }: EditorOptions): EditorHandle {
   const language = new Compartment()
   const mode = new Compartment()
+  const modes = new Compartment()
   const extensions = [
     language.of([]),
     mode.of([]),
+    modes.of(modesExtension(DEFAULT_MODES)),
     ...baseExtensions(pasteAsMarkdown, onChange, onUpdate)
   ]
 
@@ -209,6 +219,13 @@ export function createEditor({
     })
   }
 
+  /** Переключает режимы §4.3 для указанной вкладки (или текущей). */
+  const setModes = (next: ViewModes, compartment?: Compartment): void => {
+    view.dispatch({
+      effects: (compartment ?? modes).reconfigure(modesExtension(next))
+    })
+  }
+
   const enableLanguage = (): void => {
     view.dispatch({ effects: language.reconfigure([markdown({ extensions: GFM })]) })
     setDecorations(decorations)
@@ -225,5 +242,5 @@ export function createEditor({
     enableLanguage()
   }
 
-  return { view, languageReady, setDecorations }
+  return { view, languageReady, setDecorations, setModes }
 }

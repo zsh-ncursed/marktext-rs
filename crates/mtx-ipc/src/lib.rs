@@ -222,6 +222,8 @@ pub enum Kind {
         /// Пустая строка закрывает проект.
         project: Option<String>,
         sidebar: Option<bool>,
+        /// Режим открытия документа: `edit` или `read` (§4.3).
+        default_open_mode: Option<String>,
     },
     /// Диагностическая строка интерфейса в журнал ядра (`MTX_TRACE=1`).
     UiLog {
@@ -398,6 +400,11 @@ pub fn parse(raw: &str) -> Parsed {
             outline: request.params.get("outline").and_then(Value::as_bool),
             project: optional_text(&request.params, "project"),
             sidebar: request.params.get("sidebar").and_then(Value::as_bool),
+            default_open_mode: request
+                .params
+                .get("defaultOpenMode")
+                .and_then(Value::as_str)
+                .map(str::to_owned),
         },
         "ui.log" => match text(&request.params, "message") {
             Ok(message) => Kind::UiLog { message },
@@ -597,6 +604,7 @@ mod tests {
                 outline: Some(true),
                 project: None,
                 sidebar: None,
+                default_open_mode: None,
             }
         );
         let Parsed::Command(command) = parse(r#"{"id":4,"method":"ui.prefs.get"}"#) else {

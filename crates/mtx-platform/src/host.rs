@@ -491,6 +491,7 @@ impl Host {
                         "outline": prefs.outline,
                         "project": prefs.project,
                         "sidebar": prefs.sidebar,
+                        "defaultOpenMode": prefs.default_open_mode,
                     }),
                 )
             }
@@ -500,6 +501,7 @@ impl Host {
                 outline,
                 project,
                 sidebar,
+                default_open_mode,
             } => {
                 let mut prefs = self.prefs.borrow_mut();
                 if theme.is_some() {
@@ -517,6 +519,9 @@ impl Host {
                 }
                 if sidebar.is_some() {
                     prefs.sidebar = sidebar;
+                }
+                if default_open_mode.is_some() {
+                    prefs.default_open_mode = default_open_mode;
                 }
                 crate::state::save(&prefs);
                 Reply::ok(id, json!({}))

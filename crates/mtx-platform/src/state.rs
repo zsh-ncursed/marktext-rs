@@ -15,6 +15,8 @@ pub struct Prefs {
     pub project: Option<String>,
     /// Видимость боковой панели.
     pub sidebar: Option<bool>,
+    /// Режим открытия документа: `edit` (по умолчанию) или `read`.
+    pub default_open_mode: Option<String>,
 }
 
 impl Prefs {
@@ -36,12 +38,18 @@ impl Prefs {
             .filter(|path| !path.is_empty())
             .map(str::to_owned);
         let sidebar = value.get("sidebar").and_then(Value::as_bool);
+        let default_open_mode = value
+            .get("defaultOpenMode")
+            .and_then(Value::as_str)
+            .filter(|mode| matches!(*mode, "edit" | "read"))
+            .map(str::to_owned);
         Self {
             theme,
             tabs,
             outline,
             project,
             sidebar,
+            default_open_mode,
         }
     }
 
@@ -52,6 +60,7 @@ impl Prefs {
             "outline": self.outline,
             "project": self.project,
             "sidebar": self.sidebar,
+            "defaultOpenMode": self.default_open_mode,
         })
         .to_string()
     }
@@ -91,8 +100,29 @@ mod tests {
             outline: Some(true),
             project: Some("/tmp/project".into()),
             sidebar: Some(true),
+            default_open_mode: Some("read".into()),
         };
         assert_eq!(Prefs::parse(&prefs.to_json()), prefs);
+    }
+
+    #[test]
+    fn default_open_mode_accepts_only_edit_and_read() {
+        assert_eq!(
+            Prefs::parse(r#"{"defaultOpenMode":"read"}"#).default_open_mode,
+            Some("read".into())
+        );
+        assert_eq!(
+            Prefs::parse(r#"{"defaultOpenMode":"edit"}"#).default_open_mode,
+            Some("edit".into())
+        );
+        assert_eq!(
+            Prefs::parse(r#"{"defaultOpenMode":"preview"}"#).default_open_mode,
+            None
+        );
+        assert_eq!(
+            Prefs::parse(r#"{"defaultOpenMode":true}"#).default_open_mode,
+            None
+        );
     }
 
     #[test]

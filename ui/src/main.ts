@@ -9,6 +9,7 @@ import { createEditor, createTabState, type EditorHandle } from './editor'
 import { applyFormat, formatSelection, insertLinkSelection, type InlineKind } from './format'
 import { setDocumentPath } from './images'
 import { LatencyMeter } from './latency'
+import { DEFAULT_MODES, normalizeOpenMode, type ViewModes } from './modes'
 import { extractOutline } from './outline'
 import { flattenCatalog, moveSelection, rankItems, type PaletteItem } from './palette'
 import { baseName, dirName, parseFiles, rankFiles } from './quickopen'
@@ -134,6 +135,10 @@ interface Tab {
   state: EditorState
   /** Compartment декораций вкладки; режим исходника переключается по вкладке. */
   decorations: Compartment
+  /** Compartment режимов §4.3 (read-only, focus, typewriter). */
+  modes: Compartment
+  /** Режимы вкладки: только чтение, focus, typewriter. */
+  viewModes: ViewModes
   sourceMode: boolean
   /** Закреплённая вкладка: стоит в начале полосы и не закрывается случайно. */
   pinned: boolean
@@ -161,6 +166,10 @@ function boot(): void {
   }
   if (mode.get('imecheck') === '1') {
     void import('./imecheck').then(({ runImeCheck }) => runImeCheck(host, report))
+    return
+  }
+  if (mode.get('modescheck') === '1') {
+    void import('./modescheck').then(({ runModesCheck }) => runModesCheck(host, report))
     return
   }
   if (mode.get('pastecheck') === '1') {
@@ -236,6 +245,8 @@ function boot(): void {
     dirty: false,
     state: initialDocument.state,
     decorations: initialDocument.decorations,
+    modes: initialDocument.modes,
+    viewModes: { ...DEFAULT_MODES },
     sourceMode: false,
     pinned: false,
     scrollTop: 0,
@@ -463,6 +474,7 @@ function boot(): void {
     editor.view.setState(tab.state)
     setDocumentPath(tab.path)
     editor.setDecorations(!tab.sourceMode, tab.decorations)
+    editor.setModes(tab.viewModes, tab.modes)
     editor.view.scrollDOM.scrollTop = tab.scrollTop
     renderTabs()
     renderOutline()
@@ -502,7 +514,8 @@ function boot(): void {
         text: tab.state.doc.toString(),
         dirty: tab.dirty,
         pinned: tab.pinned,
-        sourceMode: tab.sourceMode
+        sourceMode: tab.sourceMode,
+        viewModes: tab.viewModes
       }))
     }
   }
@@ -524,6 +537,8 @@ function boot(): void {
       dirty: false,
       state: null as unknown as EditorState,
       decorations: null as unknown as Compartment,
+      modes: null as unknown as Compartment,
+      viewModes: { ...DEFAULT_MODES },
       sourceMode: false,
       pinned: false,
       scrollTop: 0,
@@ -534,11 +549,14 @@ function boot(): void {
     })
     tab.state = document.state
     tab.decorations = document.decorations
+    tab.modes = document.modes
+    tab.viewModes = { ...DEFAULT_MODES, readOnly: defaultOpenMode === 'read' }
     rememberActive()
     tabs.push(tab)
     active = tab
     editor.view.setState(tab.state)
     repath(tab)
+    editor.setModes(tab.viewModes, tab.modes)
     editor.view.scrollDOM.scrollTop = 0
     renderTabs()
     updateTitle()
@@ -732,6 +750,9 @@ function boot(): void {
     return true
   }
 
+  /** Режим открытия нового документа: `edit` или `read` (настройка defaultOpenMode). */
+  let defaultOpenMode: 'edit' | 'read' = 'edit'
+
   /**
    * Кладёт прочитанный документ в интерфейс: стартовую вкладку-пример заменяет,
    * иначе открывает новую. Общий путь для диалога, дерева, quick open и броска.
@@ -753,9 +774,12 @@ function boot(): void {
     tab.initial = false
     tab.state = document.state
     tab.decorations = document.decorations
+    tab.modes = document.modes
+    tab.viewModes = { ...DEFAULT_MODES, readOnly: defaultOpenMode === 'read' }
     active = tab
     editor.view.setState(tab.state)
     repath(tab)
+    editor.setModes(tab.viewModes, tab.modes)
     renderTabs()
     updateTitle()
     showStatus('открыт')
@@ -976,6 +1000,23 @@ function boot(): void {
     showStatus(active.sourceMode ? 'исходник' : 'готов')
     editor.view.focus()
   }
+
+  /** Применяет режимы §4.3 к активной вкладке и сохраняет их в снимке сессии. */
+  const applyViewModes = (patch: Partial<ViewModes>): void => {
+    if (!active) return
+    active.viewModes = { ...active.viewModes, ...patch }
+    editor.setModes(active.viewModes, active.modes)
+    const labels: string[] = []
+    if (active.viewModes.readOnly) labels.push('только чтение')
+    if (active.viewModes.focus) labels.push('focus')
+    if (active.viewModes.typewriter) labels.push('typewriter')
+    showStatus(labels.length > 0 ? labels.join(', ') : 'готов')
+    scheduleSessionSave()
+  }
+
+  const toggleReadOnly = (): void => applyViewModes({ readOnly: !active?.viewModes.readOnly })
+  const toggleFocus = (): void => applyViewModes({ focus: !active?.viewModes.focus })
+  const toggleTypewriter = (): void => applyViewModes({ typewriter: !active?.viewModes.typewriter })
 
   // ---- Поиск и замена по документу (FR-SEARCH-1) ----
 
@@ -1798,6 +1839,9 @@ function boot(): void {
       case 'table.column.delete': applyTable((state, line, column) => deleteColumn(state, line, column)); break
       case 'table.align': applyTableAlignment(); break
       case 'view.source': toggleSource(); break
+      case 'view.readOnly': toggleReadOnly(); break
+      case 'view.focus': toggleFocus(); break
+      case 'view.typewriter': toggleTypewriter(); break
       case 'view.commandPalette': void openPalette(); break
       case 'view.outline': toggleOutline(); break
       case 'view.tabs':
@@ -2115,7 +2159,9 @@ function boot(): void {
       outline?: boolean | null
       sidebar?: boolean | null
       project?: string | null
+      defaultOpenMode?: string | null
     }
+    defaultOpenMode = normalizeOpenMode(prefs.defaultOpenMode)
     if (prefs.theme) applyTheme(prefs.theme)
     if (prefs.tabs === false) document.body.classList.add('tabs-hidden')
     if (prefs.outline === true) setOutlineVisible(true)
@@ -2137,6 +2183,12 @@ function boot(): void {
       tab.dirty = Boolean(item.dirty)
       tab.pinned = Boolean(item.pinned)
       tab.sourceMode = Boolean(item.sourceMode)
+      const savedModes = item.viewModes as Partial<ViewModes> | undefined
+      tab.viewModes = {
+        readOnly: Boolean(savedModes?.readOnly),
+        focus: Boolean(savedModes?.focus),
+        typewriter: Boolean(savedModes?.typewriter)
+      }
       tab.initial = false
     }
     const index = Number(payload.active ?? 0)
@@ -2174,6 +2226,7 @@ function boot(): void {
     tab.scrollTop = 0
     tab.state = document.state
     tab.decorations = document.decorations
+    tab.modes = document.modes
     if (tab === active) {
       editor.view.setState(tab.state)
       // `repath` задаёт путь активному документу: для чужой вкладки его

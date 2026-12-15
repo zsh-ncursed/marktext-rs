@@ -242,6 +242,10 @@ pub const GROUPS: &[Group] = &[
             ),
             cmd("view.tabs", "Строка вкладок", None),
             cmd("view.outline", "Outline", None),
+            None,
+            cmd("view.readOnly", "Только чтение", None),
+            cmd("view.focus", "Focus mode", None),
+            cmd("view.typewriter", "Typewriter mode", None),
         ],
     },
     Group {

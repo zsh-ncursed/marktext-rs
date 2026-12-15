@@ -1,0 +1,19 @@
+feat(editor): режимы §4.3 — только чтение, focus и typewriter
+
+- ui/src/modes.ts: readOnlyExtension (EditorState.readOnly + editable(false)),
+  focusModeExtension (приглушает строки вне активного абзаца классом
+  cm-focus-dim), typewriterExtension (удерживает курсор по центру экрана),
+  normalizeOpenMode для настройки defaultOpenMode;
+- editor.ts: Compartment режимов на вкладку, setModes; createTabState
+  возвращает compartments режимов;
+- main.ts: viewModes в Tab, команды view.readOnly / view.focus /
+  view.typewriter, сохранение режимов в снимке сессии и восстановление,
+  применение defaultOpenMode при открытии документа и новой вкладке;
+- commands.rs: три команды в группе «Просмотр»;
+- state.rs, mtx-ipc, host.rs: настройка defaultOpenMode (edit | read);
+- styles.css: .cm-focus-dim;
+- modes.test.ts: 15 тестов чистых функций;
+- modescheck.ts + --modescheck: 5 сценариев в живом WebViewGTK.
+
+Проверено: 229 UI-тестов, 128 Rust-тестов, modescheck 5/5 в WebKitGTK,
+clippy/fmt/tsc чистые.

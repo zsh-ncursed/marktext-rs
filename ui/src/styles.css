@@ -263,3 +263,6 @@
   cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
 .search-hit:hover { background: var(--line); color: var(--fg); }
+
+/* Focus mode (§4.3): строки вне активного абзаца приглушаются. */
+#editor .cm-focus-dim { opacity: 0.35; }

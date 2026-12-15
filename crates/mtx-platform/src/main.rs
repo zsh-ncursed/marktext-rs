@@ -83,11 +83,13 @@ fn main() -> wry::Result<()> {
     let mut bench = false;
     let mut pastecheck = false;
     let mut imecheck = false;
+    let mut modescheck = false;
     for arg in std::env::args_os().skip(1) {
         match arg.to_str() {
             Some("--bench") => bench = true,
             Some("--pastecheck") => pastecheck = true,
             Some("--imecheck") => imecheck = true,
+            Some("--modescheck") => modescheck = true,
             Some("--version") | Some("-V") => {
                 println!("marktext-rs {}", env!("CARGO_PKG_VERSION"));
                 return Ok(());
@@ -235,6 +237,8 @@ fn main() -> wry::Result<()> {
             "mtx://localhost/index.html?pastecheck=1"
         } else if imecheck {
             "mtx://localhost/index.html?imecheck=1"
+        } else if modescheck {
+            "mtx://localhost/index.html?modescheck=1"
         } else {
             "mtx://localhost/index.html"
         });
