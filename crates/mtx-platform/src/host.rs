@@ -27,6 +27,8 @@ pub struct Host {
     menu: RefCell<Option<muda::Menu>>,
     /// GTK-контейнер, в который меню укладывается (vbox окна).
     container_box: RefCell<Option<gtk::Box>>,
+    /// Видна ли строка меню сейчас; Alt переключает (§7.1).
+    menu_visible: Cell<bool>,
     /// Страница загрузилась и `window.__mtx_receive` уже определён.
     document_ready: Cell<bool>,
     queue: RefCell<Vec<String>>,
@@ -67,6 +69,7 @@ impl Host {
             checks: RefCell::new(checks),
             menu: RefCell::new(None),
             container_box: RefCell::new(None),
+            menu_visible: Cell::new(false),
             document_ready: Cell::new(false),
             queue: RefCell::new(Vec::new()),
             proxy,
@@ -265,7 +268,25 @@ impl Host {
         menu.init_for_gtk_window(&self.window, Some(container))
             .expect("строка меню GTK");
         *self.container_box.borrow_mut() = Some(container.clone());
+        // По умолчанию строка меню скрыта — Alt показывает/прячет её (§7.1).
+        let _ = menu.hide_for_gtk_window(&self.window);
+        self.menu_visible.set(false);
         *self.menu.borrow_mut() = Some(menu);
+    }
+
+    /// Alt: показать/скрыть строку нативного меню (§7.1).
+    pub fn toggle_menu_bar(&self) {
+        let guard = self.menu.borrow();
+        let Some(menu) = guard.as_ref() else { return };
+        let visible = menu.is_visible_on_gtk_window(&self.window);
+        let result = if visible {
+            menu.hide_for_gtk_window(&self.window)
+        } else {
+            menu.show_for_gtk_window(&self.window)
+        };
+        if result.is_ok() {
+            self.menu_visible.set(!visible);
+        }
     }
 
     /// Пересобирает нативное меню на новом языке (§4.11): тексты пунктов
@@ -285,6 +306,11 @@ impl Host {
             new_menu
                 .init_for_gtk_window(&self.window, Some(container))
                 .expect("пересборка меню GTK");
+        }
+        // Смена языка не отменяет Alt-скрытие: если строка была спрятана,
+        // пересобранное меню прячем снова.
+        if !self.menu_visible.get() {
+            let _ = new_menu.hide_for_gtk_window(&self.window);
         }
         *self.checks.borrow_mut() = new_checks;
         *self.menu.borrow_mut() = Some(new_menu);

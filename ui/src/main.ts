@@ -1346,6 +1346,35 @@ function boot(): void {
   const toggleFocus = (): void => applyViewModes({ focus: !active?.viewModes.focus })
   const toggleTypewriter = (): void => applyViewModes({ typewriter: !active?.viewModes.typewriter })
 
+  // Кнопка режимов (§4.3): цикл Редактирование → Чтение → Фокус. Иконки
+  // копируют паттерн Obsidian — одна кнопка, клик переключает состояние.
+  const modeBtn = document.getElementById('mode-btn')
+  const MODE_ICON: Record<string, string> = {
+    editing:
+      '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 3a2.8 2.8 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/></svg>',
+    reading:
+      '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8 11-8z"/><circle cx="12" cy="12" r="3"/></svg>',
+    focus:
+      '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7"/></svg>'
+  }
+  const MODE_STATES: Array<'editing' | 'reading' | 'focus'> = ['editing', 'reading', 'focus']
+  let modeIndex = 0
+  const applyMode = (mode: 'editing' | 'reading' | 'focus'): void => {
+    if (!modeBtn) return
+    modeBtn.innerHTML = MODE_ICON[mode]
+    modeBtn.title = t(
+      mode === 'editing' ? 'view.mode.edit' : mode === 'reading' ? 'view.mode.read' : 'view.mode.focus'
+    )
+    if (mode === 'editing') applyViewModes({ readOnly: false, focus: false })
+    else if (mode === 'reading') applyViewModes({ readOnly: true, focus: false })
+    else applyViewModes({ readOnly: false, focus: true })
+  }
+  modeBtn?.addEventListener('click', () => {
+    modeIndex = (modeIndex + 1) % MODE_STATES.length
+    applyMode(MODE_STATES[modeIndex])
+  })
+  applyMode('editing')
+
   // ---- Поиск и замена по документу (FR-SEARCH-1) ----
 
   const findBar = document.getElementById('find')
@@ -1665,6 +1694,44 @@ function boot(): void {
     )
     placeMenu(tabMenu, x, y)
   }
+
+  // Правая кнопка в редакторе: пункт «Форматирование» с основными командами
+  // (те же id, что в меню и палитре — §4.11). Внутрь добавляем «Назад».
+  const openEditorMenu = (x: number, y: number): void => {
+    if (!tabMenu) return
+    const renderFormat = (): void => {
+      if (!tabMenu) return
+      const items: Array<[string, () => void]> = [
+        [t('cmd.format.bold'), () => applyInline('bold')],
+        [t('cmd.format.italic'), () => applyInline('italic')],
+        [t('cmd.format.strike'), () => applyInline('strike')],
+        [t('cmd.format.code'), () => applyInline('code')],
+        [t('cmd.format.highlight'), () => applyInline('highlight')],
+        [t('cmd.paragraph.h1'), () => formatBlock('h1')],
+        [t('cmd.paragraph.h2'), () => formatBlock('h2')],
+        [t('cmd.paragraph.h3'), () => formatBlock('h3')],
+        [t('cmd.paragraph.quote'), () => formatBlock('quote')],
+        [t('cmd.paragraph.ul'), () => formatBlock('ul')],
+        [t('cmd.paragraph.ol'), () => formatBlock('ol')]
+      ]
+      tabMenu.replaceChildren(
+        menuButton('← Назад', () => openEditorMenu(x, y)),
+        ...items.map(([label, run]) => menuButton(label, run))
+      )
+      tabMenu.hidden = false
+      placeMenu(tabMenu, x, y)
+    }
+    tabMenu.replaceChildren(
+      menuButton('Форматирование ▸', renderFormat)
+    )
+    tabMenu.hidden = false
+    placeMenu(tabMenu, x, y)
+  }
+  host.addEventListener('contextmenu', event => {
+    event.preventDefault()
+    openEditorMenu(event.clientX, event.clientY)
+  })
+
 
   const setSidebarVisible = (visible: boolean): void => {
     if (!sidebarEl) return

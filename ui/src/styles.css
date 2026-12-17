@@ -1,6 +1,15 @@
 /* Оформление редактора. Каркас окна стилизован в index.html до загрузки JS. */
 #workspace { display: flex; flex: 1 1 auto; min-height: 0; position: relative; }
 
+/* Полосы прокрутки в цветах темы (§4.10): белая каретка на тёмной теме —
+   системный скроллбар, который не знает о наших токенах. Красим его;
+   `body.hide-scrollbar` ниже перекрывает всё намеренно. */
+* { scrollbar-width: thin; scrollbar-color: var(--mtx-muted) transparent; }
+::-webkit-scrollbar { width: 10px; height: 10px; }
+::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-thumb { background: var(--mtx-muted); border-radius: 5px; border: 2px solid var(--mtx-bg); }
+::-webkit-scrollbar-thumb:hover { background: var(--mtx-fg); }
+
 /* §4.10: скрытые полосы прокрутки и нативный заголовок (без нашей рамки). */
 body.hide-scrollbar * { scrollbar-width: none; }
 body.hide-scrollbar ::-webkit-scrollbar { display: none; }
@@ -69,6 +78,19 @@ body.native-titlebar #titlebar { display: none; }
 
 #editor .cm-mark-active { color: #9aa0a6; }
 #editor .cm-mark-code { background: rgba(120, 120, 120, 0.12); border-radius: 3px; }
+/* Стили inline-markdown-декораций (wysiwyg.ts): без них жирный, курсив и
+   зачёркнутый выглядят как обычный текст. Маркеры разметки и служебные
+   части приглушаем, сам текст форматируем. */
+#editor .cm-mark { color: var(--mtx-muted); }
+#editor .cm-mark-strong { font-weight: 700; }
+#editor .cm-mark-em { font-style: italic; }
+#editor .cm-mark-strike { text-decoration: line-through; }
+#editor .cm-mark-link { color: var(--mtx-accent, #2f6feb); text-decoration: underline; text-underline-offset: 2px; }
+#editor .cm-mark-quote,
+#editor .cm-mark-header,
+#editor .cm-mark-list,
+#editor .cm-mark-image,
+#editor .cm-mark-url { color: var(--mtx-muted); }
 
 /* Картинка вместо `![](...)` в WYSIWYG-режиме. */
 #editor .cm-image { display: inline-block; max-width: 100%; position: relative; }

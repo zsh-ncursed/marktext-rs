@@ -49,6 +49,7 @@
       }
       #win-controls button:hover { background: var(--mtx-line); color: var(--mtx-fg); }
       #win-close:hover { background: #c42b1c; color: #fff; }
+      #mode-btn svg { display: block; margin: 0 auto; pointer-events: none; }
       body.tabs-hidden #tabs, body.tabs-hidden #new-tab { display: none; }
       .tab-pin { font-size: 10px; line-height: 1; opacity: 0.8; }
       .tab.pinned .tab-close { display: none; }
@@ -93,6 +94,7 @@
       <header id="titlebar">
         <div id="tabs" role="tablist" aria-label="Вкладки"></div>
         <button id="new-tab" type="button" data-i18n-title="dialog.newTabTitle">+</button>
+        <button id="mode-btn" class="win-btn" type="button" data-i18n-title="view.mode.edit"></button>
         <span id="status" data-i18n="app.starting">запуск…</span>
         <div id="win-controls">
           <button id="win-min" type="button" data-i18n-title="aria.minimize">–</button>

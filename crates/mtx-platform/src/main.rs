@@ -166,6 +166,23 @@ fn create_window(
         slot,
     ));
 
+    // Alt показывает/скрывает строку нативного меню (§7.1); Inhibit(true)
+    // не даёт GTK увести фокус в скрытый меню-бар.
+    {
+        use gtk::prelude::*;
+        let menu_host = Rc::clone(&host);
+        window.gtk_window().connect_key_press_event(move |_, key| {
+            let keyval = key.keyval();
+            if keyval == gtk::gdk::keys::constants::Alt_L
+                || keyval == gtk::gdk::keys::constants::Alt_R
+            {
+                menu_host.toggle_menu_bar();
+                return gtk::glib::Propagation::Stop;
+            }
+            gtk::glib::Propagation::Proceed
+        });
+    }
+
     let ipc_host = Rc::clone(&host);
     let load_host = Rc::clone(&host);
     let nav_host = Rc::clone(&host);
