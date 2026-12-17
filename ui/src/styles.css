@@ -64,6 +64,15 @@ body.native-titlebar #titlebar { display: none; }
 
 #editor .cm-line { padding: 0; }
 
+/* Левый gutter (свёртка абзацев) — независимая от темы светлая полоса по
+   умолчанию; красим его токенами, чтобы он не выглядел белым на тёмной теме. */
+#editor .cm-gutters {
+  background: var(--mtx-bg);
+  color: var(--mtx-muted);
+  border-right: 1px solid var(--mtx-line);
+}
+#editor .cm-gutterElement { color: var(--mtx-muted); }
+
 #editor .cm-heading { font-family: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif; font-weight: 650; }
 #editor .cm-h1 { font-size: 1.9em; line-height: 1.25; padding-top: 0.2em; }
 #editor .cm-h2 { font-size: 1.5em; line-height: 1.3; padding-top: 0.15em; }
