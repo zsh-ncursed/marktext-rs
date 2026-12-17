@@ -155,6 +155,50 @@ describe('активная строка', () => {
   })
 })
 
+/** Не-точечные (mark) декорации: класс и покрытый текст. */
+function markClasses(doc: string, cursorLine = 1) {
+  const set = buildDecorations(makeState(doc, cursorLine))
+  const out: { text: string; cls: string }[] = []
+  const iter = set.iter()
+  while (iter.value) {
+    if (!iter.value.point) out.push({ cls: String(iter.value.spec.class ?? ''), text: doc.slice(iter.from, iter.to) })
+    iter.next()
+  }
+  return out
+}
+
+describe('стиль текста разметки (§4.10)', () => {
+  it('жирный текст покрыт cm-mark-strong', () => {
+    const marks = markClasses('**жирный**').filter(m => m.cls.includes('cm-mark-strong'))
+    expect(marks).toHaveLength(1)
+    expect(marks[0].text).toBe('жирный')
+  })
+
+  it('курсив покрыт cm-mark-em', () => {
+    const marks = markClasses('*курсив*').filter(m => m.cls.includes('cm-mark-em'))
+    expect(marks).toHaveLength(1)
+    expect(marks[0].text).toBe('курсив')
+  })
+
+  it('зачёркнутый покрыт cm-mark-strike', () => {
+    const marks = markClasses('~~удалить~~').filter(m => m.cls.includes('cm-mark-strike'))
+    expect(marks).toHaveLength(1)
+    expect(marks[0].text).toBe('удалить')
+  })
+
+  it('код покрыт cm-mark-code', () => {
+    const marks = markClasses('`код`').filter(m => m.cls.includes('cm-mark-code'))
+    expect(marks.some(m => m.text === 'код')).toBe(true)
+  })
+
+  it('вложенность: жирный внутри курсива дерется обоими классами', () => {
+    const marks = markClasses('*вне **внутр** вне*')
+    const strong = marks.find(m => m.text === 'внутр')
+    expect(strong?.cls).toContain('cm-mark-strong')
+    expect(marks.some(m => m.cls.includes('cm-mark-em') && m.text.includes('вне'))).toBe(true)
+  })
+})
+
 /** Виджеты в наборе декораций. */
 function widgets(doc: string, cursorLine = 1) {
   const set = buildDecorations(makeState(doc, cursorLine))

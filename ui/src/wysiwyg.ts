@@ -45,6 +45,18 @@ const MARK_CLASSES: Record<string, string> = {
 
 const HEADING_RE = /^(?:ATX|Setext)Heading([1-6])$/
 
+/** Стиль текста inline-разметки: контейнеры `Emphasis`, `StrongEmphasis` и
+ *  `Strikethrough` оборачивают текст маркерами (`*`, `**`, `~~`), которые
+ *  ниже прячутся `replace`-ом. Сам текст должен стать жирным/курсивным/
+ *  зачёркнутым — раньше декорировались только маркеры, и контент оставался
+ *  обычным (§4.10). */
+const TEXT_STYLE_CLASS: Record<string, string> = {
+  Emphasis: 'cm-mark-em',
+  StrongEmphasis: 'cm-mark-strong',
+  Strikethrough: 'cm-mark-strike',
+  InlineCode: 'cm-mark-code'
+}
+
 class TaskCheckboxWidget extends WidgetType {
   constructor(
     readonly checked: boolean,
@@ -262,6 +274,23 @@ export function buildDecorations(
         const line = state.doc.lineAt(node.from)
         ranges.push(Decoration.line({ class: `cm-heading cm-h${level}` }).range(line.from))
         return
+      }
+
+      // Контент emphasis/strong/strike: стиль на диапазон между открывающим
+      // и закрывающим маркерами; сами маркеры прячем ниже (`replace`).
+      const textClass = TEXT_STYLE_CLASS[node.name]
+      if (textClass && node.from >= from && node.to <= to) {
+        const first = node.node.firstChild
+        const last = node.node.lastChild
+        // Открывающий/закрывающий маркеры: `EmphasisMark`, `StrikethroughMark`,
+        // `CodeMark` — все заканчиваются на `Mark`; стилизуем текст между ними.
+        const open = first?.name.endsWith('Mark') ? first : null
+        const close = last?.name.endsWith('Mark') ? last : null
+        const contentFrom = open ? open.to : node.from
+        const contentTo = close ? close.from : node.to
+        if (contentTo > contentFrom) {
+          ranges.push(Decoration.mark({ class: textClass }).range(contentFrom, contentTo))
+        }
       }
 
       // Обрывки `![...]` от GFM-парсера не должны рисоваться поверх виджета.
