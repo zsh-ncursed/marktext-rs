@@ -294,6 +294,17 @@ pub const GROUPS: &[Group] = &[
             cmd("view.readOnly", "Только чтение", None),
             cmd("view.focus", "Focus mode", None),
             cmd("view.typewriter", "Typewriter mode", None),
+            None,
+            cmd(
+                "zoom.in",
+                "Увеличить",
+                Some((Modifiers::CONTROL, Code::Equal)),
+            ),
+            cmd(
+                "zoom.out",
+                "Уменьшить",
+                Some((Modifiers::CONTROL, Code::Minus)),
+            ),
         ],
     },
     Group {

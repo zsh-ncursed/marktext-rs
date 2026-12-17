@@ -140,6 +140,8 @@
   "cmd.search.project": "Поиск по проекту",
   "cmd.view.source": "Режим исходника",
   "cmd.view.typewriter": "Режим пишущей машинки",
+  "cmd.zoom.in": "Увеличить",
+  "cmd.zoom.out": "Уменьшить",
   "cmd.view.focus": "Режим фокусировки",
   "cmd.view.outline": "Оглавление",
   "cmd.view.sidebar": "Боковая панель",

@@ -352,6 +352,15 @@ function boot(): void {
     document.body.classList.toggle('native-titlebar', prefs.titleBarStyle === 'native')
   }
 
+  /** Масштаб интерфейса (§4.10): 50–200%, по умолчанию 100. */
+  let zoomLevel = 100
+
+  const setZoom = (level: number): void => {
+    zoomLevel = Math.max(50, Math.min(200, level))
+    document.documentElement.style.zoom = String(zoomLevel / 100)
+    savePrefs({ zoom: zoomLevel })
+  }
+
   const updateTitle = (): void => {
     if (!active) return
     void send('window.title', { name: displayName(active), dirty: active.dirty })
@@ -2291,6 +2300,8 @@ function boot(): void {
         document.body.classList.toggle('tabs-hidden')
         savePrefs({ tabs: !document.body.classList.contains('tabs-hidden') })
         break
+      case 'zoom.in': setZoom(zoomLevel + 10); break
+      case 'zoom.out': setZoom(zoomLevel - 10); break
       case 'theme.light': applyTheme('light'); savePrefs({ theme: 'light' }); break
       case 'theme.dark': applyTheme('dark'); savePrefs({ theme: 'dark' }); break
       case 'theme.system': applyTheme('system'); savePrefs({ theme: 'system' }); break
@@ -2687,6 +2698,9 @@ function boot(): void {
       autoSaveDelay = prefs.autoSaveDelay
     }
     if (prefs.theme) applyTheme(prefs.theme)
+    if (typeof prefs.zoom === 'number' && prefs.zoom >= 50 && prefs.zoom <= 200) {
+      zoomLevel = prefs.zoom
+    }
     if (prefs.tabs === false) document.body.classList.add('tabs-hidden')
     if (prefs.outline === true) setOutlineVisible(true)
     if (prefs.sidebar === true) setSidebarVisible(true)

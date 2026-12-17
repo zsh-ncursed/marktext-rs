@@ -140,6 +140,8 @@
   "cmd.search.project": "Search in project",
   "cmd.view.source": "Source mode",
   "cmd.view.typewriter": "Typewriter mode",
+  "cmd.zoom.in": "Zoom in",
+  "cmd.zoom.out": "Zoom out",
   "cmd.view.focus": "Focus mode",
   "cmd.view.outline": "Outline",
   "cmd.view.sidebar": "Sidebar",
