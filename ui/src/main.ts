@@ -25,6 +25,7 @@ import {
 } from './search'
 import { absolutePath, normalizeSortBy, parseEntries, sortLabel, visibleRows, type SortBy, type TreeRow, type TreeEntry } from './tree'
 import { imageDestination, type ImageTarget } from './wysiwyg'
+import { clampMenuPoint } from './menu'
 import {
   columnAt,
   deleteColumn,
@@ -472,11 +473,21 @@ function boot(): void {
   /** Ставит меню у точки вызова, не выпуская его за край окна. */
   const placeMenu = (menu: HTMLElement, x: number, y: number): void => {
     menu.hidden = false
+    // Сначала фиксируем нулевую позицию: до неё меню лежит в потоке после
+    // всех блоков, и getBoundingClientRect() мерял бы его «потоковую» точку.
+    menu.style.left = '0px'
+    menu.style.top = '0px'
     const box = menu.getBoundingClientRect()
-    const left = Math.min(x, window.innerWidth - box.width - 6)
-    const top = Math.min(y, window.innerHeight - box.height - 6)
-    menu.style.left = `${Math.max(4, left)}px`
-    menu.style.top = `${Math.max(4, top)}px`
+    const { left, top } = clampMenuPoint(
+      x,
+      y,
+      window.innerWidth,
+      window.innerHeight,
+      box.width,
+      box.height
+    )
+    menu.style.left = `${left}px`
+    menu.style.top = `${top}px`
     menu.querySelector<HTMLButtonElement>('button:not(:disabled)')?.focus()
   }
 
@@ -1248,8 +1259,9 @@ function boot(): void {
     const box = insertMenu.getBoundingClientRect()
     const x = coords?.left ?? 90
     const y = coords?.bottom ?? 70
-    insertMenu.style.left = `${Math.max(4, Math.min(x, window.innerWidth - box.width - 6))}px`
-    insertMenu.style.top = `${Math.max(4, Math.min(y, window.innerHeight - box.height - 6))}px`
+    const { left, top } = clampMenuPoint(x, y, window.innerWidth, window.innerHeight, box.width, box.height)
+    insertMenu.style.left = `${left}px`
+    insertMenu.style.top = `${top}px`
     insertMenu.querySelector<HTMLButtonElement>('button')?.focus()
   }
 
