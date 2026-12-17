@@ -7,65 +7,79 @@
 //!
 //! Состав и порядок пунктов берутся из `commands::GROUPS`: тот же каталог
 //! показывает команда-палитра, поэтому меню и палитра не расходятся.
+//!
+//! Галочками помечены три группы (§4.10, §4.11): тема (включая именованные),
+//! язык и строка вкладок. При смене языка меню пересобирается целиком
+//! (`Host::rebuild_menu`), потому что тексты пунктов задаются при создании.
+
+use std::collections::HashMap;
 
 use muda::accelerator::Accelerator;
 use muda::{CheckMenuItem, IsMenuItem, Menu, MenuItem, Submenu};
 
 use crate::commands;
 
-/// Пункты с отмечаемым состоянием: тема и строка вкладок.
+/// Отмечаемые пункты меню: `id` команды → `CheckMenuItem`.
 pub struct Checks {
-    light: CheckMenuItem,
-    dark: CheckMenuItem,
-    system: CheckMenuItem,
-    pub tabs: CheckMenuItem,
+    items: HashMap<&'static str, CheckMenuItem>,
 }
 
 impl Checks {
-    fn new(locale: &str) -> Self {
-        let check = |id: &str, key: &str| {
-            let text = crate::locales::get(locale, key);
-            CheckMenuItem::with_id(id, text, true, false, None)
-        };
+    fn new() -> Self {
         Self {
-            light: check("theme.light", "cmd.theme.light"),
-            dark: check("theme.dark", "cmd.theme.dark"),
-            system: check("theme.system", "cmd.theme.system"),
-            tabs: check("view.tabs", "cmd.view.tabs"),
+            items: HashMap::new(),
         }
     }
 
-    /// Пункт каталога, который в меню показывается галочкой.
-    fn find(&self, id: &str) -> Option<&dyn IsMenuItem> {
-        match id {
-            "theme.light" => Some(&self.light),
-            "theme.dark" => Some(&self.dark),
-            "theme.system" => Some(&self.system),
-            "view.tabs" => Some(&self.tabs),
-            _ => None,
+    /// Есть ли у команды радиоталочка в меню (темы, языки, строка вкладок).
+    fn is_checkable(id: &str) -> bool {
+        id == "view.tabs" || id.starts_with("theme.") || id.starts_with("language.")
+    }
+
+    /// Сохраняет созданный пункт; вызывается из `build()` при его добавлении.
+    fn remember(&mut self, id: &'static str, item: CheckMenuItem) {
+        self.items.insert(id, item);
+    }
+
+    fn set(&self, id: &str, checked: bool) {
+        if let Some(item) = self.items.get(id) {
+            item.set_checked(checked);
         }
     }
 
-    /// Приводит галочки к сохранённым предпочтениям.
-    pub fn sync(&self, theme: Option<&str>, tabs: Option<bool>) {
+    fn clear_prefix(&self, prefix: &str) {
+        for (id, item) in &self.items {
+            if id.starts_with(prefix) {
+                item.set_checked(false);
+            }
+        }
+    }
+
+    /// Приводит галочки к сохранённым предпочтениям (тема/язык/вкладки).
+    pub fn sync(&self, theme: Option<&str>, tabs: Option<bool>, language: Option<&str>) {
         let theme = theme.unwrap_or("system");
-        self.light.set_checked(theme == "light");
-        self.dark.set_checked(theme == "dark");
-        self.system.set_checked(theme == "system");
-        self.tabs.set_checked(tabs.unwrap_or(true));
+        self.clear_prefix("theme.");
+        self.set(&format!("theme.{theme}"), true);
+        let language = language.unwrap_or("en");
+        self.clear_prefix("language.");
+        self.set(&format!("language.{language}"), true);
+        self.set("view.tabs", tabs.unwrap_or(true));
     }
 
     /// Тема выбрана в меню: одна галочка, как у radio-пункта.
     pub fn select_theme(&self, id: &str) {
-        self.light.set_checked(id == "theme.light");
-        self.dark.set_checked(id == "theme.dark");
-        self.system.set_checked(id == "theme.system");
+        self.clear_prefix("theme.");
+        self.set(id, true);
     }
 
     /// Переключает галочку строки вкладок и возвращает новое состояние.
     pub fn toggle_tabs(&self) -> bool {
-        let next = !self.tabs.is_checked();
-        self.tabs.set_checked(next);
+        let next = !self
+            .items
+            .get("view.tabs")
+            .map(|item| item.is_checked())
+            .unwrap_or(true);
+        self.set("view.tabs", next);
         next
     }
 }
@@ -74,7 +88,7 @@ impl Checks {
 /// Таблица, Окно, Тема, Просмотр, Справка (§7.1). Заголовки — из каталога
 /// локалей (§4.11): `locale` — `ru`/`en`.
 pub fn build(locale: &str) -> (Menu, Checks) {
-    let checks = Checks::new(locale);
+    let mut checks = Checks::new();
     let menu = Menu::new();
     let mut submenus: Vec<Submenu> = Vec::with_capacity(commands::GROUPS.len());
 
@@ -87,21 +101,18 @@ pub fn build(locale: &str) -> (Menu, Checks) {
                     .expect("разделитель");
                 continue;
             };
-            match checks.find(item.id) {
-                Some(check) => submenu.append(check).expect("пункт меню"),
-                None => {
-                    let accelerator = item
-                        .accel
-                        .map(|(modifiers, code)| Accelerator::new(modifiers, code));
-                    let key = format!("cmd.{}", item.id);
-                    let entry = MenuItem::with_id(
-                        item.id,
-                        crate::locales::get_or(locale, &key, item.title),
-                        true,
-                        accelerator,
-                    );
-                    submenu.append(&entry).expect("пункт меню");
-                }
+            let key = format!("cmd.{}", item.id);
+            let text = crate::locales::get_or(locale, &key, item.title);
+            if Checks::is_checkable(item.id) {
+                let check = CheckMenuItem::with_id(item.id, &text, true, false, None);
+                submenu.append(&check).expect("пункт меню");
+                checks.remember(item.id, check);
+            } else {
+                let accelerator = item
+                    .accel
+                    .map(|(modifiers, code)| Accelerator::new(modifiers, code));
+                let entry = MenuItem::with_id(item.id, &text, true, accelerator);
+                submenu.append(&entry).expect("пункт меню");
             }
         }
         submenus.push(submenu);

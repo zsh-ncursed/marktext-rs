@@ -69,12 +69,6 @@ pub fn get_or(locale: &str, key: &str, fallback: &str) -> String {
         .unwrap_or_else(|| fallback.to_owned())
 }
 
-/// Короткая форма: без fallback — на экран вернётся сам ключ (заметно
-/// при разработке нового перевода).
-pub fn get(locale: &str, key: &str) -> String {
-    get_or(locale, key, key)
-}
-
 /// Весь каталог одной локали как JSON-объект для интерфейса.
 pub fn ui_catalog(locale: &str) -> serde_json::Value {
     let catalog = catalog();
@@ -111,18 +105,21 @@ fn code_of(code: &str) -> &'static str {
 mod tests {
     #[test]
     fn translation_is_found() {
-        assert_eq!(super::get("ru", "menu.file"), "Файл");
-        assert_eq!(super::get("en", "menu.file"), "File");
+        assert_eq!(super::get_or("ru", "menu.file", "menu.file"), "Файл");
+        assert_eq!(super::get_or("en", "menu.file", "menu.file"), "File");
     }
 
     #[test]
     fn missing_key_returns_key() {
-        assert_eq!(super::get("ru", "нет.такого"), "нет.такого");
+        assert_eq!(
+            super::get_or("ru", "нет.такого", "нет.такого"),
+            "нет.такого"
+        );
     }
 
     #[test]
     fn unknown_locale_falls_back_to_en() {
-        assert_eq!(super::get("xx", "menu.file"), "File");
+        assert_eq!(super::get_or("xx", "menu.file", "menu.file"), "File");
     }
 
     #[test]

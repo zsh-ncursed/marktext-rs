@@ -21,7 +21,12 @@ pub struct Host {
     pub webview: Rc<RefCell<Option<WebView>>>,
     pub window: gtk::ApplicationWindow,
     prefs: RefCell<crate::state::Prefs>,
-    checks: crate::menu::Checks,
+    /// Отмечаемые пункты меню (темы/язык/вкладки): заменяются при пересборке.
+    checks: RefCell<crate::menu::Checks>,
+    /// Нативное меню окна: держим, чтобы `rebuild_menu` мог его разобрать.
+    menu: RefCell<Option<muda::Menu>>,
+    /// GTK-контейнер, в который меню укладывается (vbox окна).
+    container_box: RefCell<Option<gtk::Box>>,
     /// Страница загрузилась и `window.__mtx_receive` уже определён.
     document_ready: Cell<bool>,
     queue: RefCell<Vec<String>>,
@@ -50,12 +55,18 @@ impl Host {
         slot: usize,
     ) -> Self {
         let prefs = crate::state::load();
-        checks.sync(prefs.theme.as_deref(), prefs.tabs);
+        checks.sync(
+            prefs.theme.as_deref(),
+            prefs.tabs,
+            prefs.language.as_deref(),
+        );
         Self {
             webview,
             window,
             prefs: RefCell::new(prefs),
-            checks,
+            checks: RefCell::new(checks),
+            menu: RefCell::new(None),
+            container_box: RefCell::new(None),
             document_ready: Cell::new(false),
             queue: RefCell::new(Vec::new()),
             proxy,
@@ -248,17 +259,53 @@ impl Host {
         Reply::ok(0, json!({ "choice": choice }))
     }
 
+    /// Прикрепляет построенное меню к GTK-окну и запоминает контейнер для
+    /// пересборки. Вызывается после того, как vbox окна создан (§7.1).
+    pub fn attach_menu(&self, menu: muda::Menu, container: &gtk::Box) {
+        menu.init_for_gtk_window(&self.window, Some(container))
+            .expect("строка меню GTK");
+        *self.container_box.borrow_mut() = Some(container.clone());
+        *self.menu.borrow_mut() = Some(menu);
+    }
+
+    /// Пересобирает нативное меню на новом языке (§4.11): тексты пунктов
+    /// задаются при создании, поэтому старое меню разбирается и строится
+    /// заново. Страницу переводит интерфейс по `applyLocale`.
+    pub fn rebuild_menu(&self, language: &str) {
+        let (new_menu, new_checks) = crate::menu::build(language);
+        let (theme, tabs) = {
+            let prefs = self.prefs.borrow();
+            (prefs.theme.clone(), prefs.tabs)
+        };
+        new_checks.sync(theme.as_deref(), tabs, Some(language));
+        if let Some(old) = self.menu.borrow_mut().take() {
+            let _ = old.remove_for_gtk_window(&self.window);
+        }
+        if let Some(container) = self.container_box.borrow().as_ref() {
+            new_menu
+                .init_for_gtk_window(&self.window, Some(container))
+                .expect("пересборка меню GTK");
+        }
+        *self.checks.borrow_mut() = new_checks;
+        *self.menu.borrow_mut() = Some(new_menu);
+    }
+
     /// Команда нативного меню или акселератора.
     pub fn dispatch(&self, id: &str) {
         match id {
             "help.about" => self.about(),
             "window.minimize" => self.window.iconify(),
-            "theme.light" | "theme.dark" | "theme.system" => {
-                self.checks.select_theme(id);
+            id if id.starts_with("theme.") => {
+                self.checks.borrow().select_theme(id);
+                self.push(&Event::command_execute(id));
+            }
+            id if id.starts_with("language.") => {
+                let code = &id["language.".len()..];
+                self.rebuild_menu(code);
                 self.push(&Event::command_execute(id));
             }
             "view.tabs" => {
-                let visible = self.checks.toggle_tabs();
+                let visible = self.checks.borrow().toggle_tabs();
                 self.set_prefs_tabs(visible);
                 self.push(&Event::command_execute(id));
             }

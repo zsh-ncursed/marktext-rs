@@ -88,8 +88,6 @@ fn print_usage() {
 struct WindowEntry {
     host: Rc<Host>,
     window: Window,
-    /// Меню живёт столько же, сколько окно: его Drop снимает меню с окна.
-    _menu: muda::Menu,
     slot: usize,
     last_geometry_save: Instant,
 }
@@ -234,9 +232,8 @@ fn create_window(
 
     // §7.1: нативное меню (muda) прицеплено к контейнеру tao: строка меню
     // занимает верх, WebView — остальное. Клик уходит в цикл событий.
-    app_menu
-        .init_for_gtk_window(&window.gtk_window().clone(), Some(container))
-        .expect("строка меню GTK");
+    // Меню живёт в Host: на смену языка оно пересобирается (§4.11).
+    host.attach_menu(app_menu, container);
     mark("menu-built");
 
     let built = built.build_gtk(container).expect("webview");
@@ -256,7 +253,6 @@ fn create_window(
     WindowEntry {
         host,
         window,
-        _menu: app_menu,
         slot,
         last_geometry_save: Instant::now(),
     }
