@@ -15,6 +15,7 @@ import { extractOutline } from './outline'
 import { flattenCatalog, moveSelection, rankItems, type PaletteItem } from './palette'
 import { applyLocale, locale, t } from './i18n'
 import { baseName, dirName, parseFiles, rankFiles } from './quickopen'
+import { projectSearchParams, fileSizeLimit, type ProjectSearchOptions } from './project-search'
 import {
   expandReplacement,
   findMatches,
@@ -1845,7 +1846,15 @@ function boot(): void {
 
   // ---- Поиск по папке (FR-SEARCH-2) ----
 
-  const projectSearchOptions = { caseSensitive: false, wholeWord: false, includeHidden: false }
+  const projectSearchOptions: ProjectSearchOptions = {
+    caseSensitive: false,
+    wholeWord: false,
+    includeHidden: false,
+    respectIgnore: true,
+    followSymlinks: false,
+    maxFileSize: 2 * 1024 * 1024,
+    exclusions: ''
+  }
   let searchDebounce: number | null = null
   let searching = false
   let searchHitCount = 0
@@ -1882,9 +1891,7 @@ function boot(): void {
     void send('search.start', {
       root: projectRoot,
       text,
-      caseSensitive: projectSearchOptions.caseSensitive,
-      wholeWord: projectSearchOptions.wholeWord,
-      includeHidden: projectSearchOptions.includeHidden
+      ...projectSearchParams(projectSearchOptions)
     }).then(reply => {
       if (!reply.error) return
       searching = false
@@ -2124,7 +2131,9 @@ function boot(): void {
   for (const [id, option] of [
     ['project-search-case', 'caseSensitive'],
     ['project-search-word', 'wholeWord'],
-    ['project-search-hidden', 'includeHidden']
+    ['project-search-hidden', 'includeHidden'],
+    ['project-search-ignore', 'respectIgnore'],
+    ['project-search-symlink', 'followSymlinks']
   ] as const) {
     const button = document.getElementById(id)
     button?.addEventListener('click', () => {
@@ -2133,6 +2142,16 @@ function boot(): void {
       runProjectSearch()
     })
   }
+  const projectSearchSize = document.getElementById('project-search-size') as HTMLSelectElement | null
+  projectSearchSize?.addEventListener('change', () => {
+    projectSearchOptions.maxFileSize = fileSizeLimit(Number(projectSearchSize.value))
+    runProjectSearch()
+  })
+  const projectSearchExclusions = document.getElementById('project-search-exclusions') as HTMLInputElement | null
+  projectSearchExclusions?.addEventListener('input', () => {
+    projectSearchOptions.exclusions = projectSearchExclusions.value
+    scheduleProjectSearch()
+  })
 
   // ---- Команда-палитра (FR-SEARCH-4) ----
 

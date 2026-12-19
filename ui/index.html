@@ -128,7 +128,23 @@
                         aria-pressed="false">Сл</button>
                 <button id="project-search-hidden" type="button" class="find-toggle" data-i18n-title="dialog.searchHidden"
                         aria-pressed="false">скр</button>
+                <button id="project-search-ignore" type="button" class="find-toggle" data-i18n-title="dialog.searchIgnore"
+                        aria-pressed="true">git</button>
+                <button id="project-search-symlink" type="button" class="find-toggle" data-i18n-title="dialog.searchSymlink"
+                        aria-pressed="false">ln</button>
+                <select id="project-search-size" class="find-size"
+                        data-i18n-title="dialog.searchMaxFileSize" aria-label="Максимальный размер файла">
+                  <option value="0">∞</option>
+                  <option value="262144">256 KB</option>
+                  <option value="524288">512 KB</option>
+                  <option value="1048576">1 MB</option>
+                  <option value="2097152" selected>2 MB</option>
+                  <option value="5242880">5 MB</option>
+                  <option value="10485760">10 MB</option>
+                </select>
               </div>
+              <input id="project-search-exclusions" type="text" data-i18n-placeholder="dialog.searchExclusions"
+                     autocomplete="off" spellcheck="false" aria-label="Исключения" />
             </div>
             <div id="project-search-status" hidden>
               <span id="project-search-summary" aria-live="polite"></span>
