@@ -1,8 +1,10 @@
 /**
- * Быстрое открытие файла (FR-SEARCH-3): нечёткий поиск по путям проекта.
+ * Быстрое открытие файла (FR-SEARCH-3): нечёткий поиск по путям проекта
+ * и недавним документам.
  *
- * Модуль чистый: ядро отдаёт плоский список путей, здесь — разбор ответа и
- * ранжирование. Совпадение по имени файла весит больше, чем по каталогу:
+ * Модуль чистый: ядро отдаёт плоский список путей, здесь — разбор ответа,
+ * слияние файлов проекта с недавними документами и ранжирование.
+ * Совпадение по имени файла весит больше, чем по каталогу:
  * пользователь обычно помнит `note.md`, а не `projects/2026/note.md`.
  */
 
@@ -66,4 +68,80 @@ export function rankFiles(files: string[], query: string, limit = 200): string[]
   }
   scored.sort((a, b) => b.score - a.score || a.path.localeCompare(b.path))
   return scored.slice(0, limit).map(entry => entry.path)
+}
+
+/** Один пункт быстрого открытия: путь и пометка «из недавних». */
+export interface QuickCandidate {
+  path: string
+  recent: boolean
+}
+
+/** Абсолютный путь (POSIX или Windows-диск). */
+export function isAbsolutePath(path: string): boolean {
+  return path.startsWith('/') || /^[A-Za-z]:[\\/]/.test(path)
+}
+
+function isInside(root: string, path: string): boolean {
+  const prefix = root.endsWith('/') ? root : `${root}/`
+  return path.startsWith(prefix)
+}
+
+function joinRoot(root: string, rel: string): string {
+  return root.endsWith('/') ? root + rel : `${root}/${rel}`
+}
+
+/**
+ * Кандидаты быстрого открытия (FR-SEARCH-3): файлы открытой папки плюс
+ * недавние документы, которых в папке нет. Без открытой папки работают
+ * только недавние документы — иначе Ctrl+P бесполезен.
+ */
+export function quickCandidates(
+  projectFiles: string[],
+  recent: string[],
+  projectRoot: string | null
+): QuickCandidate[] {
+  if (!projectRoot) {
+    return [...new Set(recent)].map(path => ({ path, recent: true }))
+  }
+  const result: QuickCandidate[] = []
+  const seen = new Set<string>()
+  for (const path of projectFiles) {
+    if (!seen.has(path)) {
+      seen.add(path)
+      result.push({ path, recent: false })
+    }
+  }
+  for (const path of recent) {
+    if (!seen.has(path) && !isInside(projectRoot, path)) {
+      seen.add(path)
+      result.push({ path, recent: true })
+    }
+  }
+  return result
+}
+
+/**
+ * Решает путь из списка для открытия: абсолютный — как есть, относительный —
+ * от корня проекта; без корня относительный путь открыть нечем.
+ */
+export function resolveQuickPath(projectRoot: string | null, path: string): string | null {
+  if (isAbsolutePath(path)) return path
+  return projectRoot ? joinRoot(projectRoot, path) : null
+}
+
+/** Отфильтрованные и отсортированные кандидаты; `limit` ограничивает список. */
+export function rankCandidates(
+  candidates: QuickCandidate[],
+  query: string,
+  limit = 200
+): QuickCandidate[] {
+  const scored: Array<{ candidate: QuickCandidate; score: number }> = []
+  for (const candidate of candidates) {
+    const score = scorePath(candidate.path, query)
+    if (score !== null) scored.push({ candidate, score })
+  }
+  scored.sort(
+    (a, b) => b.score - a.score || a.candidate.path.localeCompare(b.candidate.path)
+  )
+  return scored.slice(0, limit).map(entry => entry.candidate)
 }

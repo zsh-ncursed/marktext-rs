@@ -14,7 +14,7 @@ import { DEFAULT_MODES, normalizeOpenMode, type ViewModes } from './modes'
 import { extractOutline } from './outline'
 import { flattenCatalog, moveSelection, rankItems, type PaletteItem } from './palette'
 import { applyLocale, locale, t } from './i18n'
-import { baseName, dirName, parseFiles, rankFiles } from './quickopen'
+import { baseName, dirName, parseFiles, quickCandidates, rankCandidates, resolveQuickPath, type QuickCandidate } from './quickopen'
 import { projectSearchParams, fileSizeLimit, type ProjectSearchOptions } from './project-search'
 import {
   expandReplacement,
@@ -1990,7 +1990,7 @@ function boot(): void {
   const quickList = document.getElementById('quickopen-list')
   const quickEmpty = document.getElementById('quickopen-empty')
 
-  let quickShown: string[] = []
+  let quickShown: QuickCandidate[] = []
   let quickIndex = 0
 
   const markQuickSelection = (): void => {
@@ -2005,7 +2005,8 @@ function boot(): void {
     )
   }
 
-  const quickRow = (path: string, index: number): HTMLButtonElement => {
+  const quickRow = (candidate: QuickCandidate, index: number): HTMLButtonElement => {
+    const { path } = candidate
     const row = document.createElement('button')
     row.type = 'button'
     row.className = 'palette-row'
@@ -2020,9 +2021,16 @@ function boot(): void {
     const dir = document.createElement('span')
     dir.className = 'palette-group'
     dir.textContent = dirName(path)
+    if (candidate.recent) {
+      const badge = document.createElement('span')
+      badge.className = 'palette-badge'
+      badge.textContent = '★'
+      badge.title = 'недавние'
+      name.prepend(badge)
+    }
     row.append(name, dir)
 
-    row.addEventListener('click', () => void openQuick(path))
+    row.addEventListener('click', () => void openQuick(candidate))
     row.addEventListener('mousemove', () => {
       if (quickIndex === index) return
       quickIndex = index
@@ -2033,9 +2041,10 @@ function boot(): void {
 
   const renderQuick = (): void => {
     if (!quickList) return
-    quickShown = rankFiles(quickFiles ?? [], quickInput?.value ?? '')
+    const candidates = quickCandidates(quickFiles ?? [], recentDocuments, projectRoot)
+    quickShown = rankCandidates(candidates, quickInput?.value ?? '')
     quickIndex = 0
-    quickList.replaceChildren(...quickShown.map((path, index) => quickRow(path, index)))
+    quickList.replaceChildren(...quickShown.map((candidate, index) => quickRow(candidate, index)))
     if (quickEmpty) quickEmpty.hidden = quickShown.length > 0
     markQuickSelection()
   }
@@ -2046,10 +2055,14 @@ function boot(): void {
     editor.view.focus()
   }
 
-  const openQuick = async (path: string): Promise<void> => {
+  const openQuick = async (candidate: QuickCandidate): Promise<void> => {
     closeQuick()
-    if (!projectRoot) return
-    await openPath(absolutePath(projectRoot, path))
+    const path = resolveQuickPath(projectRoot, candidate.path)
+    if (!path) {
+      showStatus('нечего открывать')
+      return
+    }
+    await openPath(path)
   }
 
   const loadQuickFiles = async (): Promise<void> => {
@@ -2064,11 +2077,12 @@ function boot(): void {
 
   const openQuickOpen = async (): Promise<void> => {
     if (!quickLayer || !quickInput) return
-    if (!projectRoot) {
-      showStatus('сначала откройте папку')
+    await loadQuickFiles()
+    const hasAnything = (quickFiles?.length ?? 0) > 0 || recentDocuments.length > 0
+    if (!projectRoot && !hasAnything) {
+      showStatus('нечего открывать')
       return
     }
-    await loadQuickFiles()
     quickInput.value = ''
     quickLayer.hidden = false
     renderQuick()
@@ -2081,8 +2095,8 @@ function boot(): void {
   }
 
   const runQuick = (): void => {
-    const path = quickShown[quickIndex]
-    if (path) void openQuick(path)
+    const candidate = quickShown[quickIndex]
+    if (candidate) void openQuick(candidate)
   }
 
   quickInput?.addEventListener('input', renderQuick)
