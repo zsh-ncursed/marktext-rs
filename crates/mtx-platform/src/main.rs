@@ -12,16 +12,21 @@ mod files;
 mod geometry;
 mod host;
 mod images;
+mod import;
 mod ipc_link;
+mod keybindings;
 mod locales;
 mod menu;
 mod navigation;
+mod pandoc;
 mod pdf;
 mod protocol;
 mod recent;
 mod session;
+mod settings;
 mod single;
-mod state;
+mod snapshot;
+mod spell;
 mod themes;
 mod webkit;
 
@@ -153,8 +158,8 @@ fn create_window(
     let slot_cell: Rc<RefCell<Option<wry::WebView>>> = Rc::new(RefCell::new(None));
     // Меню строится один раз с языком из настроек (§4.11); UI при смене языка
     // переводит страницу сразу, пункты нативного меню — при следующем запуске.
-    let locale = crate::locales::normalize(crate::state::load().language.as_deref());
-    let (app_menu, checks) = menu::build(locale);
+    let locale = crate::locales::normalize(Some(&crate::settings::load().get_str("language")));
+    let (app_menu, checks) = menu::build(locale, &keybindings::load());
     let window_id = window.id();
     let host = Rc::new(Host::new(
         Rc::clone(&slot_cell),

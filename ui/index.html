@@ -87,6 +87,73 @@
       #rename-actions { display: flex; justify-content: flex-end; gap: 8px; }
       #rename-actions button { padding: 5px 12px; border-radius: 6px; border: 1px solid var(--mtx-line); background: var(--mtx-bar); color: var(--mtx-fg); font: inherit; cursor: pointer; }
       #rename-actions button[type="submit"] { background: var(--mtx-fg); color: var(--mtx-bg); border-color: var(--mtx-fg); }
+      /* Окно настроек (§7.6): разделы слева, поля справа. */
+      #settings {
+        position: fixed; inset: 0; z-index: 40; display: flex; align-items: center;
+        justify-content: center; background: rgb(0 0 0 / 0.32);
+      }
+      #settings[hidden] { display: none; }
+      #settings-panel {
+        display: flex; flex-direction: column; width: min(880px, 94vw); height: min(620px, 88vh);
+        background: var(--mtx-bg); border: 1px solid var(--mtx-line); border-radius: 12px;
+        box-shadow: 0 20px 48px rgb(0 0 0 / 0.3); overflow: hidden;
+      }
+      #settings-head {
+        display: flex; align-items: center; justify-content: space-between;
+        padding: 10px 14px; border-bottom: 1px solid var(--mtx-line); background: var(--mtx-bar);
+      }
+      #settings-close {
+        border: 0; background: transparent; color: var(--mtx-muted); font-size: 18px;
+        line-height: 1; cursor: pointer; border-radius: 5px; padding: 2px 6px;
+      }
+      #settings-close:hover { background: var(--mtx-line); color: var(--mtx-fg); }
+      #settings-main { flex: 1 1 auto; display: flex; min-height: 0; }
+      #settings-nav {
+        flex: 0 0 190px; padding: 8px; overflow-y: auto; border-right: 1px solid var(--mtx-line);
+        display: flex; flex-direction: column; gap: 2px;
+      }
+      #settings-nav button {
+        text-align: left; padding: 6px 10px; border: 0; border-radius: 6px;
+        background: transparent; color: inherit; font: inherit; cursor: pointer;
+      }
+      #settings-nav button.active, #settings-nav button:hover { background: var(--mtx-line); }
+      #settings-fields { flex: 1 1 auto; min-width: 0; overflow-y: auto; padding: 4px 16px 16px; }
+      .settings-row {
+        display: flex; align-items: center; gap: 12px; padding: 6px 0;
+        border-bottom: 1px solid var(--mtx-line);
+      }
+      .settings-row label { flex: 1 1 auto; font-size: 13px; }
+      .settings-row input, .settings-row select {
+        flex: 0 0 230px; padding: 4px 6px; border: 1px solid var(--mtx-line); border-radius: 6px;
+        background: var(--mtx-bar); color: var(--mtx-fg); font: inherit; font-size: 13px;
+      }
+      .settings-row input[type="checkbox"] { flex: 0 0 auto; width: 16px; height: 16px; }
+      .settings-row textarea {
+        flex: 1 1 260px; padding: 4px 6px; border: 1px solid var(--mtx-line); border-radius: 6px;
+        background: var(--mtx-bar); color: var(--mtx-fg); font: 12px/1.4 ui-monospace, monospace;
+        resize: vertical;
+      }
+      #settings-actions {
+        display: flex; justify-content: flex-end; gap: 8px; padding: 10px 14px;
+        border-top: 1px solid var(--mtx-line); background: var(--mtx-bar);
+      }
+      #settings-actions button {
+        padding: 5px 12px; border-radius: 6px; border: 1px solid var(--mtx-line);
+        background: var(--mtx-bg); color: var(--mtx-fg); font: inherit; cursor: pointer;
+      }
+      #settings-import { margin-right: auto; }
+      #settings-done { background: var(--mtx-fg); color: var(--mtx-bg); border-color: var(--mtx-fg); }
+      #settings-status {
+        margin: 0; padding: 6px 14px; font-size: 12px; color: var(--mtx-muted);
+        border-top: 1px solid var(--mtx-line);
+      }
+      #settings-status[hidden] { display: none; }
+      .settings-row .settings-value {
+        flex: 0 0 230px; font: 12.5px/1.4 ui-monospace, monospace; color: var(--mtx-muted);
+        text-align: right; overflow-wrap: anywhere;
+      }
+      .settings-row.settings-issue { color: #d29922; }
+      .settings-note { margin: 12px 0; font-size: 13px; color: var(--mtx-muted); }
     </style>
   </head>
   <body>
@@ -194,6 +261,24 @@
         <p id="quickopen-empty" hidden>Ничего не найдено</p>
       </div>
     </div>
+    <div id="settings" hidden>
+      <div id="settings-panel" role="dialog" aria-modal="true" aria-label="Настройки">
+        <header id="settings-head">
+          <strong data-i18n="settings.title">Настройки</strong>
+          <button id="settings-close" type="button" data-i18n-title="settings.close">×</button>
+        </header>
+        <div id="settings-main">
+          <nav id="settings-nav" aria-label="Разделы"></nav>
+          <div id="settings-fields"></div>
+        </div>
+        <footer id="settings-actions">
+          <button id="settings-import" type="button" data-i18n="settings.import">Импорт из Mark Text…</button>
+          <button id="settings-reset" type="button" data-i18n="settings.reset">Сбросить</button>
+          <button id="settings-done" type="button" data-i18n="settings.done">Готово</button>
+        </footer>
+        <p id="settings-status" aria-live="polite" hidden></p>
+      </div>
+    </div>
     <div id="tab-menu" class="context-menu" role="menu" hidden></div>
     <div id="insert-menu" class="context-menu" role="menu" hidden></div>
     <div id="rename" hidden>
@@ -224,7 +309,17 @@
           <option value="html" data-i18n="dialog.exportStyled">Styled HTML</option>
           <option value="plain" data-i18n="dialog.exportPlain">Plain HTML</option>
           <option value="pdf">PDF</option>
+          <option value="png">PNG</option>
+          <option value="jpeg">JPEG</option>
+          <option value="pandoc" data-i18n="dialog.exportPandoc">Pandoc</option>
         </select>
+        <div id="export-pandoc-block" hidden>
+          <label for="export-pandoc" data-i18n="dialog.exportPandocFormat">Формат Pandoc</label>
+          <select id="export-pandoc"></select>
+          <p id="export-pandoc-missing" data-i18n="dialog.exportPandocMissing" hidden>
+            pandoc не найден в PATH
+          </p>
+        </div>
         <div id="export-pdf-options">
           <div>
             <label for="export-page" data-i18n="dialog.exportPage">Страница</label>

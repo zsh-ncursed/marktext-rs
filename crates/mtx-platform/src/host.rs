@@ -20,7 +20,8 @@ use crate::{dialog, files, images, mark};
 pub struct Host {
     pub webview: Rc<RefCell<Option<WebView>>>,
     pub window: gtk::ApplicationWindow,
-    prefs: RefCell<crate::state::Prefs>,
+    /// Настройки (§4.9): полная схема, только отличия от умолчаний.
+    settings: RefCell<crate::settings::Settings>,
     /// Отмечаемые пункты меню (темы/язык/вкладки): заменяются при пересборке.
     checks: RefCell<crate::menu::Checks>,
     /// Нативное меню окна: держим, чтобы `rebuild_menu` мог его разобрать.
@@ -56,16 +57,16 @@ impl Host {
         window_id: tao::window::WindowId,
         slot: usize,
     ) -> Self {
-        let prefs = crate::state::load();
+        let settings = crate::settings::load();
         checks.sync(
-            prefs.theme.as_deref(),
-            prefs.tabs,
-            prefs.language.as_deref(),
+            Some(settings.get_str("theme")).as_deref(),
+            Some(settings.get_bool("tabs")),
+            Some(settings.get_str("language")).as_deref(),
         );
         Self {
             webview,
             window,
-            prefs: RefCell::new(prefs),
+            settings: RefCell::new(settings),
             checks: RefCell::new(checks),
             menu: RefCell::new(None),
             container_box: RefCell::new(None),
@@ -293,10 +294,13 @@ impl Host {
     /// задаются при создании, поэтому старое меню разбирается и строится
     /// заново. Страницу переводит интерфейс по `applyLocale`.
     pub fn rebuild_menu(&self, language: &str) {
-        let (new_menu, new_checks) = crate::menu::build(language);
+        let (new_menu, new_checks) = crate::menu::build(language, &crate::keybindings::load());
         let (theme, tabs) = {
-            let prefs = self.prefs.borrow();
-            (prefs.theme.clone(), prefs.tabs)
+            let settings = self.settings.borrow();
+            (
+                Some(settings.get_str("theme")),
+                Some(settings.get_bool("tabs")),
+            )
         };
         new_checks.sync(theme.as_deref(), tabs, Some(language));
         if let Some(old) = self.menu.borrow_mut().take() {
@@ -349,10 +353,25 @@ impl Host {
         }
     }
 
+    /// Импорт из Mark Text (§6.3, A7): настройки, клавиши и восстановленные
+    /// вкладки. Итог отдаётся интерфейсу тостом; каталога нет — код ошибки.
+    fn import_mark_text(&self) -> Reply {
+        let mut settings = self.settings.borrow_mut();
+        let Some(report) = crate::import::import(&mut settings) else {
+            return Reply::err(0, "NO_MARKTEXT", "каталог Mark Text не найден");
+        };
+        crate::settings::save(&settings);
+        eprintln!(
+            "[import] настроек {}, клавиш {}, вкладок {}",
+            report.preferences, report.keybindings, report.recovered
+        );
+        Reply::ok(0, report.to_json())
+    }
+
     fn set_prefs_tabs(&self, visible: bool) {
-        let mut prefs = self.prefs.borrow_mut();
-        prefs.tabs = Some(visible);
-        crate::state::save(&prefs);
+        let mut settings = self.settings.borrow_mut();
+        let _ = settings.set("tabs", json!(visible));
+        crate::settings::save(&settings);
     }
 
     /// Окно закрывают: даём интерфейсу проверить несохранённые вкладки.
@@ -533,6 +552,64 @@ impl Host {
         }
     }
 
+    /// Растровый экспорт PNG/JPEG (§4.8, P1): страницу рисует движок WebView
+    /// в отдельном окне, файл пишется в выбранный путь.
+    fn export_image(
+        &self,
+        text: &str,
+        source: Option<&str>,
+        theme: Option<&str>,
+        format: &str,
+    ) -> Reply {
+        let page = mtx_export::export(
+            text,
+            source,
+            mtx_export::Theme::from_preference(theme),
+            false,
+        );
+        let format = crate::snapshot::ImageFormat::from_name(format);
+        let suggested = mtx_export::file_name_for(source, format.extension());
+        let jpeg = format == crate::snapshot::ImageFormat::Jpeg;
+        let Some(path) = dialog::pick_save_image(self.window.upcast_ref(), Some(&suggested), jpeg)
+        else {
+            return Reply::err(0, "CANCELLED", "диалог закрыт без выбора");
+        };
+        match crate::snapshot::html_to_image(&page, &path, format) {
+            Ok(()) => {
+                eprintln!("[export] {}", path.display());
+                Reply::ok(0, json!({ "path": path.display().to_string() }))
+            }
+            Err(message) => Reply::err(0, "SNAPSHOT", message),
+        }
+    }
+
+    /// Экспорт через внешний pandoc (§4.8, P1): без программы — понятная ошибка.
+    fn export_pandoc(&self, text: &str, source: Option<&str>, format: &str) -> Reply {
+        let Some(def) = crate::pandoc::find(format) else {
+            return Reply::err(0, "BAD_FORMAT", format!("неизвестный формат: {format}"));
+        };
+        if !crate::pandoc::available() {
+            return Reply::err(0, "NO_PANDOC", "pandoc не найден в PATH");
+        }
+        let suggested = mtx_export::file_name_for(source, def.extension);
+        let Some(path) = dialog::pick_save_document(
+            self.window.upcast_ref(),
+            &format!("Экспорт в {}", def.title),
+            def.title,
+            def.extension,
+            Some(&suggested),
+        ) else {
+            return Reply::err(0, "CANCELLED", "диалог закрыт без выбора");
+        };
+        match crate::pandoc::convert(text, format, &path) {
+            Ok(()) => {
+                eprintln!("[export] {}", path.display());
+                Reply::ok(0, json!({ "path": path.display().to_string() }))
+            }
+            Err(message) => Reply::err(0, "PANDOC", message),
+        }
+    }
+
     /// Записи одного каталога в виде, который рисует дерево интерфейса.
     fn entries(root: &Path, rel: &str, options: &mtx_search::TreeOptions) -> Result<Value, Reply> {
         let entries = mtx_search::list_dir(root, rel, options).map_err(|error| {
@@ -555,12 +632,12 @@ impl Host {
 
     /// Настройки дерева из предпочтений: сортировка и исключения (§4.6).
     fn tree_options(&self, show_hidden: bool) -> mtx_search::TreeOptions {
-        let prefs = self.prefs.borrow();
+        let settings = self.settings.borrow();
         mtx_search::TreeOptions {
             show_hidden,
-            sort_by: mtx_search::SortBy::parse(prefs.file_sort_by.as_deref().unwrap_or("title")),
-            sort_desc: prefs.file_sort_order.as_deref() == Some("desc"),
-            exclusions: prefs.tree_exclusions.clone().unwrap_or_default(),
+            sort_by: mtx_search::SortBy::parse(&settings.get_str("fileSortBy")),
+            sort_desc: settings.get_str("fileSortOrder") == "desc",
+            exclusions: settings.get_strings("treePathExcludePatterns"),
         }
     }
 
@@ -759,139 +836,26 @@ impl Host {
                 Reply::ok(id, json!({ "closing": true }))
             }
             Kind::CloseDecision { message } => self.close_decision(&message),
-            Kind::UiPrefsGet => {
-                let prefs = self.prefs.borrow();
-                Reply::ok(
-                    id,
-                    json!({
-                        "theme": prefs.theme,
-                        "tabs": prefs.tabs,
-                        "outline": prefs.outline,
-                        "project": prefs.project,
-                        "sidebar": prefs.sidebar,
-                        "defaultOpenMode": prefs.default_open_mode,
-                        "autoSave": prefs.auto_save,
-                        "autoSaveDelay": prefs.auto_save_delay,
-                        "fileSortBy": prefs.file_sort_by,
-                        "fileSortOrder": prefs.file_sort_order,
-                        "treePathExcludePatterns": prefs.tree_exclusions,
-                        "openedFilesInSidebar": prefs.opened_files_in_sidebar,
-                        "autoRevealInSidebar": prefs.auto_reveal_in_sidebar,
-                        "tocPosition": prefs.toc_position,
-                        "wordWrapInToc": prefs.word_wrap_in_toc,
-                        "treeShowHidden": prefs.tree_show_hidden,
-                        "language": prefs.language,
-                        "customCss": prefs.custom_css,
-                        "zoom": prefs.zoom,
-                        "hideScrollbar": prefs.hide_scrollbar,
-                        "titleBarStyle": prefs.title_bar_style,
-                    }),
-                )
+            Kind::UiPrefsGet => Reply::ok(id, self.settings.borrow().snapshot()),
+            Kind::SettingsSet { patch } => {
+                let mut settings = self.settings.borrow_mut();
+                let rejected = settings.patch(&patch);
+                crate::settings::save(&settings);
+                Reply::ok(id, json!({ "rejected": rejected }))
             }
-            Kind::UiPrefsSet {
-                theme,
-                tabs,
-                outline,
-                project,
-                sidebar,
-                default_open_mode,
-                auto_save,
-                auto_save_delay,
-                file_sort_by,
-                file_sort_order,
-                tree_exclusions,
-                opened_files_in_sidebar,
-                auto_reveal_in_sidebar,
-                toc_position,
-                word_wrap_in_toc,
-                tree_show_hidden,
-                language,
-                custom_css,
-                zoom,
-                hide_scrollbar,
-                title_bar_style,
-            } => {
-                let mut prefs = self.prefs.borrow_mut();
-                if theme.is_some() {
-                    prefs.theme = theme;
-                }
-                if tabs.is_some() {
-                    prefs.tabs = tabs;
-                }
-                if outline.is_some() {
-                    prefs.outline = outline;
-                }
-                if let Some(project) = project {
-                    // Пустая строка — проект закрыт.
-                    prefs.project = (!project.is_empty()).then_some(project);
-                }
-                if sidebar.is_some() {
-                    prefs.sidebar = sidebar;
-                }
-                if default_open_mode.is_some() {
-                    prefs.default_open_mode = default_open_mode;
-                }
-                if auto_save.is_some() {
-                    prefs.auto_save = auto_save;
-                }
-                if auto_save_delay.is_some() {
-                    prefs.auto_save_delay = auto_save_delay;
-                }
-                if let Some(sort) = file_sort_by {
-                    if matches!(sort.as_str(), "title" | "modified" | "created") {
-                        prefs.file_sort_by = Some(sort);
-                    }
-                }
-                if let Some(order) = file_sort_order {
-                    if matches!(order.as_str(), "asc" | "desc") {
-                        prefs.file_sort_order = Some(order);
-                    }
-                }
-                if let Some(patterns) = tree_exclusions {
-                    prefs.tree_exclusions = Some(patterns);
-                }
-                if opened_files_in_sidebar.is_some() {
-                    prefs.opened_files_in_sidebar = opened_files_in_sidebar;
-                }
-                if auto_reveal_in_sidebar.is_some() {
-                    prefs.auto_reveal_in_sidebar = auto_reveal_in_sidebar;
-                }
-                if let Some(side) = toc_position {
-                    if matches!(side.as_str(), "left" | "right") {
-                        prefs.toc_position = Some(side);
-                    }
-                }
-                if word_wrap_in_toc.is_some() {
-                    prefs.word_wrap_in_toc = word_wrap_in_toc;
-                }
-                if tree_show_hidden.is_some() {
-                    prefs.tree_show_hidden = tree_show_hidden;
-                }
-                if let Some(language) = language {
-                    if crate::locales::LANGUAGES
-                        .iter()
-                        .any(|(code, _)| *code == language)
-                    {
-                        prefs.language = Some(language);
-                    }
-                }
-                if custom_css.is_some() {
-                    prefs.custom_css = custom_css;
-                }
-                if zoom.is_some() {
-                    prefs.zoom = zoom;
-                }
-                if hide_scrollbar.is_some() {
-                    prefs.hide_scrollbar = hide_scrollbar;
-                }
-                if let Some(style) = title_bar_style {
-                    if matches!(style.as_str(), "custom" | "native") {
-                        prefs.title_bar_style = Some(style);
-                    }
-                }
-                crate::state::save(&prefs);
-                Reply::ok(id, json!({}))
+            Kind::SettingsReset => {
+                let mut settings = self.settings.borrow_mut();
+                settings.reset();
+                crate::settings::save(&settings);
+                Reply::ok(id, settings.snapshot())
             }
+            Kind::SettingsSchema => Reply::ok(id, crate::settings::Settings::schema_json()),
+            Kind::SettingsImport => self.import_mark_text(),
+            Kind::KeymapGet => Reply::ok(id, crate::keybindings::load().to_value()),
+            Kind::SpellCheck { text, language } => {
+                Reply::ok(id, crate::spell::check(&language, &text))
+            }
+            Kind::SpellAdd { word, language } => Reply::ok(id, crate::spell::add(&language, &word)),
             Kind::UiLog { message } => {
                 if std::env::var_os("MTX_TRACE").is_some() {
                     eprintln!("[ui] {message}");
@@ -925,6 +889,18 @@ impl Host {
                 margin_mm,
             ),
             Kind::Print => self.print_dialog(),
+            Kind::ImageExport {
+                text,
+                source,
+                theme,
+                format,
+            } => self.export_image(&text, source.as_deref(), theme.as_deref(), &format),
+            Kind::PandocExport {
+                text,
+                source,
+                format,
+            } => self.export_pandoc(&text, source.as_deref(), &format),
+            Kind::PandocCatalog => Reply::ok(id, crate::pandoc::catalog()),
             Kind::ProjectOpen => self.project_open(),
             Kind::ProjectTree {
                 root,
@@ -979,13 +955,18 @@ impl Host {
                 Err(reply) => reply,
             },
             Kind::CommandsCatalog => {
-                let language = crate::locales::normalize(self.prefs.borrow().language.as_deref());
-                Reply::ok(id, crate::commands::catalog(language))
+                let language =
+                    crate::locales::normalize(Some(&self.settings.borrow().get_str("language")));
+                Reply::ok(
+                    id,
+                    crate::commands::catalog(language, &crate::keybindings::load()),
+                )
             }
             Kind::LocaleCatalog { language } => {
                 // ui.locale без языка отдаёт каталог текущей локали — UI узнаёт
                 // её и сам решает, менять ли тексты.
-                let current = crate::locales::normalize(self.prefs.borrow().language.as_deref());
+                let current =
+                    crate::locales::normalize(Some(&self.settings.borrow().get_str("language")));
                 let requested = language
                     .as_deref()
                     .map(|code| crate::locales::normalize(Some(code)));

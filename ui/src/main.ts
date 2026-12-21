@@ -26,7 +26,15 @@ import {
 } from './search'
 import { absolutePath, normalizeSortBy, parseEntries, sortLabel, visibleRows, type SortBy, type TreeRow, type TreeEntry } from './tree'
 import { imageDestination, type ImageTarget } from './wysiwyg'
+import { buildShortcutMap, commandForShortcut, eventShortcut } from './keymap'
 import { clampMenuPoint } from './menu'
+import { setMisspelled, wordAt } from './spell'
+import {
+  importSummary,
+  renderSettings,
+  type SettingsSchema,
+  type SettingsValues
+} from './settings'
 import {
   columnAt,
   deleteColumn,
@@ -244,13 +252,20 @@ function boot(): void {
   let nextId = 1
   let active: Tab | null = null
   const tabs: Tab[] = []
+  /**
+   * Отложенная проверка орфографии (§4.12). Заглушка до инициализации настроек:
+   * первый кадр редактора обновляет состояния раньше, чем пришёл снимок.
+   */
+  let scheduleSpelling: () => void = () => undefined
+  /** Сочетание → команда: встроенная таблица плюс `keybindings.json` (§4.13). */
+  let shortcutMap = new Map<string, string>()
 
   const editor: EditorHandle = createEditor({
     parent: host,
     doc: SAMPLE,
     deferLanguage: true,
     onChange: () => { if (active) markDirty(active) },
-    onUpdate: () => renderOutline()
+    onUpdate: () => { renderOutline(); scheduleSpelling() }
   })
   const meter = new LatencyMeter()
 
@@ -340,12 +355,7 @@ function boot(): void {
     }
   }
 
-  const applyAppearance = (prefs: {
-    customCss?: string | null
-    zoom?: number | null
-    hideScrollbar?: boolean | null
-    titleBarStyle?: string | null
-  }): void => {
+  const applyAppearance = (prefs: SettingsValues): void => {
     if (typeof prefs.customCss === 'string') applyCustomCss(prefs.customCss)
     if (typeof prefs.zoom === 'number' && prefs.zoom >= 50 && prefs.zoom <= 200) {
       document.documentElement.style.zoom = String(prefs.zoom / 100)
@@ -565,6 +575,7 @@ function boot(): void {
     updateTitle()
     showStatus(tab.sourceMode ? 'исходник' : 'готов')
     editor.view.focus()
+    scheduleSpelling()
     scheduleSessionSave()
   }
 
@@ -984,6 +995,349 @@ function boot(): void {
     showStatus(`экспортировано: ${basename(path)}`)
   }
 
+  /** Растровый экспорт PNG/JPEG (§4.8): страницу рисует движок WebView. */
+  const exportImage = async (theme: string, format: string): Promise<void> => {
+    if (!active) return
+    showStatus(t('status.exporting'))
+    const reply = await send('export.image', {
+      text: active.state.doc.toString(),
+      source: active.path,
+      theme,
+      format
+    })
+    if (reply.error) {
+      if (reply.error.code !== 'CANCELLED') showStatus(describe(reply))
+      return
+    }
+    const path = String(reply.ok?.path ?? '')
+    showStatus(`${t('status.exported')}: ${basename(path)}`)
+  }
+
+  /** Экспорт через pandoc (§4.8): формат выбирается в диалоге. */
+  const exportPandoc = async (format: string): Promise<void> => {
+    if (!active || !format) return
+    const reply = await send('export.pandoc', {
+      text: active.state.doc.toString(),
+      source: active.path,
+      format
+    })
+    if (reply.error) {
+      showStatus(describe(reply))
+      return
+    }
+    const path = String(reply.ok?.path ?? '')
+    showStatus(`${t('status.exported')}: ${basename(path)}`)
+  }
+
+  // ---- Настройки (§4.9, §7.6): окно, схема и применение без перезапуска ----
+  const settingsDialog = document.getElementById('settings')
+  const settingsFieldsHost = document.getElementById('settings-fields')
+  /** Снимок всех 90 ключей из ядра: значения по умолчанию уже подставлены. */
+  let settingsValues: SettingsValues = {}
+  let settingsSchema: SettingsSchema | null = null
+  let themeCatalog: Array<{ id: string; name: string }> = []
+  /** Пользовательские сочетания (§4.13): показываются в своём разделе. */
+  let keymapView: {
+    bindings: Record<string, string>
+    issues: Array<{ command: string; reason: string }>
+  } | null = null
+
+  /** Вид редактора: шрифт, размер, интервал и ширина колонки (§4.9). */
+  const applyEditorAppearance = (values: SettingsValues): void => {
+    const style = document.documentElement.style
+    const set = (name: string, value: string): void => {
+      if (value) style.setProperty(name, value)
+      else style.removeProperty(name)
+    }
+    const text = (key: string): string =>
+      typeof values[key] === 'string' ? String(values[key]).trim() : ''
+    const number = (key: string): number | null =>
+      typeof values[key] === 'number' ? Number(values[key]) : null
+    set('--mtx-font-family', text('editorFontFamily'))
+    set('--mtx-code-font-family', text('codeFontFamily'))
+    const size = number('fontSize')
+    set('--mtx-font-size', size ? `${size}px` : '')
+    const codeSize = number('codeFontSize')
+    set('--mtx-code-font-size', codeSize ? `${codeSize}px` : '')
+    const lineHeight = number('lineHeight')
+    set('--mtx-line-height', lineHeight ? String(lineHeight) : '')
+    set('--mtx-line-width', text('editorLineWidth'))
+  }
+
+  /** Одно значение изменили в окне настроек: сохранить и применить сразу. */
+  const applySetting = (key: string, value: unknown): void => {
+    switch (key) {
+      case 'theme':
+        if (typeof value === 'string') dispatchCommand(`theme.${value}`)
+        break
+      case 'language':
+        if (typeof value === 'string') dispatchCommand(`language.${value}`)
+        break
+      case 'zoom':
+        if (typeof value === 'number') {
+          zoomLevel = Math.max(50, Math.min(200, value))
+          document.documentElement.style.zoom = String(zoomLevel / 100)
+        }
+        break
+      case 'customCss':
+        if (typeof value === 'string') applyCustomCss(value)
+        break
+      case 'hideScrollbar':
+        document.body.classList.toggle('hide-scrollbar', value === true)
+        break
+      case 'titleBarStyle':
+        document.body.classList.toggle('native-titlebar', value === 'native')
+        break
+      case 'autoSave':
+        autoSave = value === true
+        break
+      case 'autoSaveDelay':
+        if (typeof value === 'number' && value >= 500) autoSaveDelay = value
+        break
+      case 'defaultOpenMode':
+        defaultOpenMode = normalizeOpenMode(typeof value === 'string' ? value : 'edit')
+        break
+      case 'fileSortBy':
+        treeSortBy = normalizeSortBy(typeof value === 'string' ? value : 'title')
+        break
+      case 'fileSortOrder':
+        treeSortDesc = value === 'desc'
+        break
+      case 'spellcheckerEnabled':
+      case 'spellcheckerNoUnderline':
+      case 'spellcheckerLanguage':
+        applySpellSettings()
+        break
+      case 'editorFontFamily':
+      case 'codeFontFamily':
+      case 'fontSize':
+      case 'codeFontSize':
+      case 'lineHeight':
+      case 'editorLineWidth':
+        applyEditorAppearance({ ...settingsValues, [key]: value })
+        break
+      default:
+        break
+    }
+  }
+
+  /** Применяет снимок настроек целиком: запуск, сброс, импорт. */
+  const applySettingsSnapshot = (options: { project?: boolean } = {}): void => {
+    const prefs = settingsValues
+    defaultOpenMode = normalizeOpenMode(
+      typeof prefs.defaultOpenMode === 'string' ? prefs.defaultOpenMode : null
+    )
+    autoSave = prefs.autoSave === true
+    treeSortBy = normalizeSortBy(typeof prefs.fileSortBy === 'string' ? prefs.fileSortBy : null)
+    treeSortDesc = prefs.fileSortOrder === 'desc'
+    applyAppearance(prefs)
+    applyEditorAppearance(prefs)
+    if (typeof prefs.autoSaveDelay === 'number' && prefs.autoSaveDelay >= 500) {
+      autoSaveDelay = prefs.autoSaveDelay
+    }
+    if (typeof prefs.theme === 'string') applyTheme(prefs.theme)
+    if (typeof prefs.zoom === 'number' && prefs.zoom >= 50 && prefs.zoom <= 200) {
+      zoomLevel = prefs.zoom
+    }
+    document.body.classList.toggle('tabs-hidden', prefs.tabs === false)
+    document.body.classList.toggle('spell-off', prefs.spellcheckerEnabled === false)
+    document.body.classList.toggle(
+      'spell-no-underline',
+      prefs.spellcheckerNoUnderline === true
+    )
+    scheduleSpelling()
+    if (prefs.outline === true) setOutlineVisible(true)
+    if (prefs.sidebar === true) setSidebarVisible(true)
+    if (options.project && typeof prefs.project === 'string' && prefs.project) {
+      void restoreProject(prefs.project)
+    }
+  }
+
+  /** Читает снимок настроек из ядра и применяет его. */
+  const loadPreferences = (options: { project?: boolean } = {}): Promise<void> =>
+    send('ui.prefs.get').then(reply => {
+      settingsValues = { ...((reply.ok ?? {}) as SettingsValues) }
+      applySettingsSnapshot(options)
+    })
+
+  const setSettingsStatus = (text: string): void => {
+    const status = document.getElementById('settings-status')
+    if (!status) return
+    status.textContent = text
+    status.hidden = !text
+  }
+
+  /** Читает действующие сочетания клавиш из ядра. */
+  const loadKeymap = async (): Promise<void> => {
+    const reply = await send('keymap.get')
+    if (reply.error || !reply.ok) return
+    const bindings = (reply.ok.bindings ?? {}) as Record<string, string>
+    const issues = Array.isArray(reply.ok.issues)
+      ? (reply.ok.issues as Array<Record<string, unknown>>).map(issue => ({
+          command: String(issue.command ?? ''),
+          reason: String(issue.reason ?? '')
+        }))
+      : []
+    keymapView = { bindings, issues }
+  }
+
+  /** Пересобирает таблицу сочетаний: каталог команд плюс замены из файла. */
+  const rebuildShortcutMap = (): void => {
+    shortcutMap = buildShortcutMap(catalog, keymapView?.bindings ?? {})
+  }
+
+  /** Перерисовывает поля формы по текущему разделу и снимку значений. */
+  const renderSettingsDialog = (): void => {
+    if (!settingsFieldsHost || !settingsSchema) return
+    renderSettings({
+      host: settingsFieldsHost,
+      schema: settingsSchema,
+      values: settingsValues,
+      themes: themeCatalog,
+      keymap: keymapView,
+      commandTitle: (id: string) => catalog.find(item => item.id === id)?.title ?? id,
+      onChange: (key, value) => {
+        settingsValues[key] = value
+        savePrefs({ [key]: value })
+        applySetting(key, value)
+      }
+    })
+  }
+
+  const closeSettings = (): void => {
+    if (settingsDialog) settingsDialog.hidden = true
+    setSettingsStatus('')
+  }
+
+  /** Окно настроек: схема и список тем запрашиваются один раз. */
+  const openSettings = async (): Promise<void> => {
+    if (!settingsDialog) return
+    if (!settingsSchema) {
+      const reply = await send('settings.schema')
+      if (reply.error || !reply.ok) {
+        showStatus(describe(reply))
+        return
+      }
+      settingsSchema = reply.ok as unknown as SettingsSchema
+    }
+    if (!keymapView) await loadKeymap()
+    if (themeCatalog.length === 0) {
+      const reply = await send('theme.list')
+      const items = Array.isArray(reply.ok?.themes) ? (reply.ok?.themes as Array<Record<string, unknown>>) : []
+      themeCatalog = items
+        .map(theme => ({
+          id: String(theme.id ?? ''),
+          name: String(theme.title ?? theme.name ?? theme.id ?? '')
+        }))
+        .filter(theme => theme.id.length > 0)
+    }
+    renderSettingsDialog()
+    settingsDialog.hidden = false
+  }
+
+  document.getElementById('settings-close')?.addEventListener('click', closeSettings)
+  document.getElementById('settings-done')?.addEventListener('click', closeSettings)
+  settingsDialog?.addEventListener('mousedown', event => {
+    if (event.target === settingsDialog) closeSettings()
+  })
+
+  document.getElementById('settings-import')?.addEventListener('click', () => {
+    void (async () => {
+      const reply = await send('settings.importMarkText')
+      if (reply.error) {
+        setSettingsStatus(describe(reply))
+        return
+      }
+      setSettingsStatus(importSummary((reply.ok ?? {}) as Record<string, unknown>))
+      await loadPreferences()
+      await loadKeymap()
+      rebuildShortcutMap()
+      renderSettingsDialog()
+    })()
+  })
+
+  document.getElementById('settings-reset')?.addEventListener('click', () => {
+    void (async () => {
+      const reply = await send('settings.reset')
+      if (reply.error) {
+        setSettingsStatus(describe(reply))
+        return
+      }
+      settingsValues = { ...((reply.ok ?? {}) as SettingsValues) }
+      applySettingsSnapshot()
+      renderSettingsDialog()
+      setSettingsStatus('')
+    })()
+  })
+
+  // ---- Проверка орфографии (§4.12): подсветка, «в словарь», отключение ----
+  let spellTimer: number | null = null
+  /** Есть ли системный словарь: без него подсвечивать нечего. */
+  let spellDictionary = false
+
+  const spellLanguage = (): string =>
+    typeof settingsValues.spellcheckerLanguage === 'string'
+      ? settingsValues.spellcheckerLanguage
+      : 'en'
+
+  const spellEnabled = (): boolean => settingsValues.spellcheckerEnabled !== false
+
+  /** Настройки орфографии применяются сразу: классы тела и новая проверка. */
+  const applySpellSettings = (): void => {
+    document.body.classList.toggle('spell-off', !spellEnabled())
+    document.body.classList.toggle(
+      'spell-no-underline',
+      settingsValues.spellcheckerNoUnderline === true
+    )
+    if (!spellEnabled()) editor.view.dispatch({ effects: setMisspelled.of([]) })
+    scheduleSpelling()
+  }
+
+  scheduleSpelling = (): void => {
+    if (spellTimer !== null) window.clearTimeout(spellTimer)
+    spellTimer = window.setTimeout(() => {
+      spellTimer = null
+      void runSpelling()
+    }, 800)
+  }
+
+  /** Спрашивает ядро о неизвестных словах и ставит декорации активной вкладке. */
+  const runSpelling = async (): Promise<void> => {
+    if (!active || !spellEnabled()) return
+    const text = editor.view.state.doc.toString()
+    // Очень длинные документы не проверяем: ответ придёт позже ввода.
+    if (text.length > 400_000) return
+    const reply = await send('spell.check', { text, language: spellLanguage() })
+    if (reply.error) return
+    spellDictionary = reply.ok?.dictionary === true
+    const words = Array.isArray(reply.ok?.words)
+      ? (reply.ok?.words as unknown[]).filter((word): word is string => typeof word === 'string')
+      : []
+    editor.view.dispatch({ effects: setMisspelled.of(spellDictionary ? words : []) })
+    active.state = editor.view.state
+  }
+
+  /** Пункт «В словарь»: слово под курсором или первое слово выделения. */
+  const addWordToDictionary = async (): Promise<void> => {
+    const selection = editor.view.state.selection.main
+    const text = editor.view.state.doc.toString()
+    const word =
+      selection.empty
+        ? wordAt(text, selection.head)
+        : wordAt(text.slice(selection.from, selection.to), 0)
+    if (!word) {
+      showStatus(t('status.noWord'))
+      return
+    }
+    const reply = await send('spell.add', { word, language: spellLanguage() })
+    if (reply.error) {
+      showStatus(describe(reply))
+      return
+    }
+    showStatus(`${t('status.wordAdded')}: ${word}`)
+    await runSpelling()
+  }
+
   // Диалог экспорта (§7.7): формат, параметры PDF, тема страницы.
   const exportDialog = document.getElementById('export-dialog')
   const exportForm = document.getElementById('export-form') as HTMLFormElement | null
@@ -992,6 +1346,42 @@ function boot(): void {
 
   const closeExportDialog = (): void => {
     if (exportDialog) exportDialog.hidden = true
+  }
+
+  /** Блоки диалога зависят от формата: у PDF — лист, у pandoc — его форматы. */
+  const syncExportBlocks = (): void => {
+    const format = valueOf('export-format', 'html')
+    const pdfBlock = document.getElementById('export-pdf-options')
+    if (pdfBlock) pdfBlock.hidden = format !== 'pdf'
+    const pandocBlock = document.getElementById('export-pandoc-block')
+    if (pandocBlock) pandocBlock.hidden = format !== 'pandoc'
+  }
+
+  /**
+   * Список форматов pandoc (§7.7): спрашивается один раз, доступность
+   * проверяется запуском `pandoc --version` в ядре.
+   */
+  let pandocCatalogLoaded = false
+  const loadPandocFormats = async (): Promise<void> => {
+    if (pandocCatalogLoaded) return
+    pandocCatalogLoaded = true
+    const select = exportSelect('export-pandoc')
+    const reply = await send('export.pandocCatalog')
+    const formats = Array.isArray(reply.ok?.formats)
+      ? (reply.ok?.formats as Array<Record<string, unknown>>)
+      : []
+    if (select) {
+      select.replaceChildren()
+      for (const item of formats) {
+        const option = document.createElement('option')
+        option.value = String(item.id ?? '')
+        option.textContent = String(item.title ?? option.value)
+        select.append(option)
+      }
+    }
+    const missing = document.getElementById('export-pandoc-missing')
+    if (missing) missing.hidden = reply.ok?.available === true
+    if (select) select.disabled = reply.ok?.available !== true
   }
 
   const openExportDialog = (format: string): void => {
@@ -1004,6 +1394,8 @@ function boot(): void {
     }
     set('export-format', format)
     set('export-theme', theme)
+    syncExportBlocks()
+    void loadPandocFormats()
     if (exportDialog) exportDialog.hidden = false
   }
 
@@ -1015,7 +1407,11 @@ function boot(): void {
     closeExportDialog()
     const format = valueOf('export-format', 'html')
     const theme = valueOf('export-theme', 'auto')
-    if (format === 'pdf') {
+    if (format === 'png' || format === 'jpeg') {
+      void exportImage(theme, format)
+    } else if (format === 'pandoc') {
+      void exportPandoc(valueOf('export-pandoc', ''))
+    } else if (format === 'pdf') {
       void exportPdf(
         theme,
         valueOf('export-page', 'a4'),
@@ -1027,6 +1423,7 @@ function boot(): void {
     }
   })
 
+  document.getElementById('export-format')?.addEventListener('change', syncExportBlocks)
   document.getElementById('export-cancel')?.addEventListener('click', closeExportDialog)
   exportDialog?.addEventListener('mousedown', event => {
     if (event.target === exportDialog) closeExportDialog()
@@ -1737,6 +2134,9 @@ function boot(): void {
     tabMenu.replaceChildren(
       menuButton('Форматирование ▸', renderFormat)
     )
+    if (spellEnabled()) {
+      tabMenu.append(menuButton(t('cmd.edit.addToDictionary'), () => void addWordToDictionary()))
+    }
     tabMenu.hidden = false
     placeMenu(tabMenu, x, y)
   }
@@ -2350,8 +2750,9 @@ function boot(): void {
       case 'export.html': openExportDialog('html'); break
       case 'export.pdf': openExportDialog('pdf'); break
       case 'file.print': void printDocument(); break
+      case 'file.settings': void openSettings(); break
       case 'app.closeRequested': void requestCloseWindow(); break
-      case 'app.quit': void requestCloseWindow(); break
+      case 'app.quit': void requestQuitApp(); break
       case 'edit.undo': undo(editor.view); editor.view.focus(); break
       case 'edit.redo': redo(editor.view); editor.view.focus(); break
       case 'edit.selectAll': selectAll(editor.view); editor.view.focus(); break
@@ -2426,6 +2827,8 @@ function boot(): void {
           if (!reply.error && reply.ok) {
             const payload = reply.ok as { language: string; strings: Record<string, string> }
             applyLocale(payload.language, payload.strings)
+            // Подписи сочетаний переведены каталогом — таблица строится заново.
+            void loadCatalog().then(rebuildShortcutMap)
             showStatus(t('status.langChanged'))
           }
         })
@@ -2455,13 +2858,15 @@ function boot(): void {
     })
   })
 
+  // §4.13: команду выбирает таблица сочетаний — встроенная или из
+  // keybindings.json. Служебные клавиши без команды (Ctrl+Tab, Ctrl+1…9,
+  // Shift+Enter) обрабатываются здесь же.
   window.addEventListener(
     'keydown',
     event => {
       const mod = event.ctrlKey || event.metaKey
-      if (!mod) return
       const key = event.key
-      if (key === 'Tab') {
+      if (mod && key === 'Tab') {
         event.preventDefault()
         event.stopPropagation()
         if (!active || tabs.length < 2) return
@@ -2477,40 +2882,51 @@ function boot(): void {
         openTabMenu(active, rect ? rect.left + 24 : 90, rect ? rect.bottom : 70)
         return
       }
-      if (event.shiftKey && key === 'Enter') {
+      if (event.shiftKey && !mod && key === 'Enter') {
         event.preventDefault()
         openInsertMenu()
         return
       }
-      const lower = key.toLowerCase()
-      if (lower === 't' && !event.shiftKey) {
-        event.preventDefault()
-        addTab({ text: '' })
-      } else if (lower === 'w' && !event.shiftKey) {
-        event.preventDefault()
-        if (active) void closeTab(active)
-      } else if (lower === 'o' && !event.shiftKey) {
-        event.preventDefault()
-        void openViaDialog()
-      } else if (lower === 's') {
-        event.preventDefault()
-        void saveActive(event.shiftKey)
-      } else if (lower === 'q' && !event.shiftKey) {
-        event.preventDefault()
-        void requestQuitApp()
-      } else if (lower === 'n' && event.shiftKey) {
-        event.preventDefault()
-        void send('window.new', { paths: [] })
-      } else if (lower === 'e' && !event.shiftKey) {
-        event.preventDefault()
-        toggleSource()
-      } else if (/^[1-9]$/.test(key) && !event.shiftKey) {
+      if (mod && !event.shiftKey && /^[1-9]$/.test(key)) {
         const target = tabs[Number(key) - 1]
         if (target) {
           event.preventDefault()
           switchTo(target)
         }
+        return
       }
+      // Ctrl+Shift+N не имеет пункта в каталоге: новое окно (§4.5).
+      if (event.ctrlKey && event.shiftKey && key.toLowerCase() === 'n') {
+        event.preventDefault()
+        void send('window.new', { paths: [] })
+        return
+      }
+      const shortcut = eventShortcut({
+        key,
+        code: event.code,
+        ctrlKey: event.ctrlKey,
+        metaKey: event.metaKey,
+        altKey: event.altKey,
+        shiftKey: event.shiftKey
+      })
+      if (!shortcut) return
+      // Одиночная клавиша без модификаторов — это ввод текста, а не команда.
+      if (!shortcut.includes('+')) return
+      const command = commandForShortcut(shortcutMap, shortcut)
+      if (!command) return
+      // Правка текста в поле и в редакторе остаётся за движком: undo, cut,
+      // copy, paste и selectAll не перехватываем, иначе теряется ввод.
+      const target = event.target as HTMLElement | null
+      const typing =
+        target instanceof HTMLInputElement ||
+        target instanceof HTMLTextAreaElement ||
+        target?.isContentEditable === true
+      if (typing && /^edit\.(undo|redo|cut|copy|paste|pastePlain|copyHtml|copyRich|selectAll)$/.test(command)) {
+        return
+      }
+      event.preventDefault()
+      event.stopPropagation()
+      dispatchCommand(command)
     },
     { capture: true }
   )
@@ -2784,40 +3200,9 @@ function boot(): void {
   document.getElementById('win-max')?.addEventListener('click', () => void send('window.toggleMaximize'))
   document.getElementById('win-close')?.addEventListener('click', () => { void requestCloseWindow() })
 
-  void send('ui.prefs.get').then(reply => {
-    const prefs = (reply.ok ?? {}) as {
-      theme?: string | null
-      tabs?: boolean | null
-      outline?: boolean | null
-      sidebar?: boolean | null
-      project?: string | null
-      defaultOpenMode?: string | null
-      autoSave?: boolean | null
-      autoSaveDelay?: number | null
-      fileSortBy?: string | null
-      fileSortOrder?: string | null
-      customCss?: string | null
-      zoom?: number | null
-      hideScrollbar?: boolean | null
-      titleBarStyle?: string | null
-    }
-    defaultOpenMode = normalizeOpenMode(prefs.defaultOpenMode)
-    autoSave = prefs.autoSave === true
-    treeSortBy = normalizeSortBy(prefs.fileSortBy)
-    treeSortDesc = prefs.fileSortOrder === 'desc'
-    applyAppearance(prefs)
-    if (typeof prefs.autoSaveDelay === 'number' && prefs.autoSaveDelay >= 500) {
-      autoSaveDelay = prefs.autoSaveDelay
-    }
-    if (prefs.theme) applyTheme(prefs.theme)
-    if (typeof prefs.zoom === 'number' && prefs.zoom >= 50 && prefs.zoom <= 200) {
-      zoomLevel = prefs.zoom
-    }
-    if (prefs.tabs === false) document.body.classList.add('tabs-hidden')
-    if (prefs.outline === true) setOutlineVisible(true)
-    if (prefs.sidebar === true) setSidebarVisible(true)
-    if (prefs.project) void restoreProject(prefs.project)
-  })
+  void loadPreferences({ project: true })
+  // §4.13: сочетания из keybindings.json нужны до первого нажатия клавиш.
+  void loadKeymap().then(() => loadCatalog()).then(rebuildShortcutMap)
 
   void send('recent.list').then(reply => {
     if (!reply.error && Array.isArray(reply.ok?.items)) {

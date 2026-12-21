@@ -87,7 +87,11 @@ impl Checks {
 /// Собирает меню в порядке Mark Text: Файл, Правка, Абзац, Форматирование,
 /// Таблица, Окно, Тема, Просмотр, Справка (§7.1). Заголовки — из каталога
 /// локалей (§4.11): `locale` — `ru`/`en`.
-pub fn build(locale: &str) -> (Menu, Checks) {
+///
+/// Сочетания берутся из встроенной таблицы или из `keybindings.json` (§4.13):
+/// пользовательская замена действует и в меню, и в интерфейсе — оба читают
+/// один файл.
+pub fn build(locale: &str, keymap: &crate::keybindings::Keymap) -> (Menu, Checks) {
     let mut checks = Checks::new();
     let menu = Menu::new();
     let mut submenus: Vec<Submenu> = Vec::with_capacity(commands::GROUPS.len());
@@ -108,9 +112,13 @@ pub fn build(locale: &str) -> (Menu, Checks) {
                 submenu.append(&check).expect("пункт меню");
                 checks.remember(item.id, check);
             } else {
-                let accelerator = item
-                    .accel
-                    .map(|(modifiers, code)| Accelerator::new(modifiers, code));
+                let accelerator = keymap
+                    .binding(item.id)
+                    .and_then(|text| text.parse::<Accelerator>().ok())
+                    .or_else(|| {
+                        item.accel
+                            .map(|(modifiers, code)| Accelerator::new(modifiers, code))
+                    });
                 let entry = MenuItem::with_id(item.id, &text, true, accelerator);
                 submenu.append(&entry).expect("пункт меню");
             }

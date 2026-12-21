@@ -45,14 +45,14 @@ body.native-titlebar #titlebar { display: none; }
 #editor .cm-editor.cm-focused { outline: none; }
 
 #editor .cm-scroller {
-  font-family: 'Iosevka', 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
-  font-size: 15px;
-  line-height: 1.65;
+  font-family: var(--mtx-font-family, 'Iosevka', 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace);
+  font-size: var(--mtx-font-size, 15px);
+  line-height: var(--mtx-line-height, 1.65);
   padding: 32px 0 48px;
 }
 
 #editor .cm-content {
-  max-width: 46rem;
+  max-width: var(--mtx-line-width, 46rem);
   margin: 0 auto;
   padding: 0 24px;
   caret-color: var(--mtx-caret);
@@ -86,11 +86,19 @@ body.native-titlebar #titlebar { display: none; }
 }
 
 #editor .cm-mark-active { color: #9aa0a6; }
-#editor .cm-mark-code { background: rgba(120, 120, 120, 0.12); border-radius: 3px; }
+#editor .cm-mark-code {
+  background: rgba(120, 120, 120, 0.12); border-radius: 3px;
+  font-family: var(--mtx-code-font-family, ui-monospace, monospace);
+  font-size: var(--mtx-code-font-size, 1em);
+}
 /* Стили inline-markdown-декораций (wysiwyg.ts): без них жирный, курсив и
    зачёркнутый выглядят как обычный текст. Маркеры разметки и служебные
    части приглушаем, сам текст форматируем. */
 #editor .cm-mark { color: var(--mtx-muted); }
+/* §4.12: ошибка орфографии — волнистая линия; настройка может её выключить. */
+#editor .cm-spell-error { text-decoration: underline wavy #d29922; text-decoration-skip-ink: none; }
+body.spell-no-underline #editor .cm-spell-error { text-decoration: none; }
+body.spell-off #editor .cm-spell-error { text-decoration: none; }
 #editor .cm-mark-strong { font-weight: 700; }
 #editor .cm-mark-em { font-style: italic; }
 #editor .cm-mark-strike { text-decoration: line-through; }

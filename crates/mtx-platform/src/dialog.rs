@@ -25,6 +25,16 @@ fn image_filter() -> FileFilter {
     filter
 }
 
+/// Фильтр по шаблонам: имя для списка в диалоге и сами шаблоны.
+fn pattern_filter(name: &str, patterns: &[&str]) -> FileFilter {
+    let filter = FileFilter::new();
+    filter.set_name(Some(name));
+    for pattern in patterns {
+        filter.add_pattern(pattern);
+    }
+    filter
+}
+
 fn html_filter() -> FileFilter {
     let filter = FileFilter::new();
     filter.set_name(Some("HTML"));
@@ -133,6 +143,40 @@ pub fn pick_save_pdf(parent: &Window, suggested: Option<&str>) -> Option<PathBuf
         "Экспорт в PDF",
         "Экспортировать",
         pdf_filter(),
+        suggested,
+    )
+}
+
+/// Диалог растрового экспорта (§4.8): `note.png` или `note.jpeg`.
+pub fn pick_save_image(parent: &Window, suggested: Option<&str>, jpeg: bool) -> Option<PathBuf> {
+    let (title, accept, name, pattern) = if jpeg {
+        ("Экспорт в JPEG", "Экспортировать", "JPEG", "*.jpeg")
+    } else {
+        ("Экспорт в PNG", "Экспортировать", "PNG", "*.png")
+    };
+    save_dialog(
+        parent,
+        title,
+        accept,
+        pattern_filter(name, &[pattern, "*.jpg"]),
+        suggested,
+    )
+}
+
+/// Диалог экспорта через pandoc (§4.8): расширение и подпись формата.
+pub fn pick_save_document(
+    parent: &Window,
+    title: &str,
+    format_title: &str,
+    extension: &str,
+    suggested: Option<&str>,
+) -> Option<PathBuf> {
+    let pattern = format!("*.{extension}");
+    save_dialog(
+        parent,
+        title,
+        "Экспортировать",
+        pattern_filter(format_title, &[&pattern]),
         suggested,
     )
 }

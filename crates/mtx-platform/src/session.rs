@@ -14,7 +14,8 @@ const MAX_TABS: usize = 100;
 const MAX_WINDOWS: usize = 16;
 const MAX_BYTES: u64 = 32 * 1024 * 1024;
 
-fn path() -> Option<PathBuf> {
+/// Файл снимка сессии рядом с геометрией окна.
+pub fn path() -> Option<PathBuf> {
     super::geometry::path().map(|path| path.with_file_name("session.json"))
 }
 

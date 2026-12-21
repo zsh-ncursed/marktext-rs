@@ -86,6 +86,12 @@ pub const GROUPS: &[Group] = &[
             cmd("file.print", "Печать…", None),
             None,
             cmd(
+                "file.settings",
+                "Настройки…",
+                Some((Modifiers::CONTROL, Code::Comma)),
+            ),
+            None,
+            cmd(
                 "tabs.close",
                 "Закрыть вкладку",
                 Some((Modifiers::CONTROL, Code::KeyW)),
@@ -322,6 +328,14 @@ pub const GROUPS: &[Group] = &[
     },
 ];
 
+/// Пункт каталога по идентификатору команды (для `keybindings.json`, §4.13).
+pub fn find(id: &str) -> Option<&'static Item> {
+    GROUPS
+        .iter()
+        .flat_map(|group| group.entries.iter().flatten())
+        .find(|item| item.id == id)
+}
+
 /// Подпись горячей клавиши для палитры: `Ctrl+Shift+S`.
 pub fn shortcut(accel: (Modifiers, Code)) -> String {
     let (mods, code) = accel;
@@ -359,7 +373,9 @@ fn key_label(code: Code) -> String {
 
 /// Каталог для интерфейса: группы с пунктами и подписями сочетаний.
 /// Заголовки переводятся каталогом локалей (§4.11): `locale` — `ru`/`en`.
-pub fn catalog(locale: &str) -> Value {
+/// Сочетания из `keybindings.json` (§4.13) важнее встроенной таблицы: палитра,
+/// меню и обработчик клавиш показывают одно и то же.
+pub fn catalog(locale: &str, keymap: &crate::keybindings::Keymap) -> Value {
     let groups: Vec<Value> = GROUPS
         .iter()
         .map(|group| {
@@ -371,7 +387,10 @@ pub fn catalog(locale: &str) -> Value {
                     json!({
                         "id": item.id,
                         "title": crate::locales::get_or(locale, &format!("cmd.{}", item.id), item.title),
-                        "shortcut": item.accel.map(shortcut),
+                        "shortcut": keymap
+                            .binding(item.id)
+                            .map(str::to_owned)
+                            .or_else(|| item.accel.map(shortcut)),
                     })
                 })
                 .collect();
@@ -429,13 +448,43 @@ mod tests {
     }
 
     #[test]
+    fn user_keybindings_override_catalog_shortcuts() {
+        let mut keymap = crate::keybindings::Keymap::default();
+        keymap
+            .assign("file.save", "Ctrl+Shift+S")
+            .expect("сочетание");
+        let catalog = catalog("ru", &keymap);
+        let file = catalog["groups"]
+            .as_array()
+            .expect("группы")
+            .iter()
+            .find(|group| group["title"] == "Файл")
+            .expect("группа «Файл»");
+        let save = file["items"]
+            .as_array()
+            .expect("пункты")
+            .iter()
+            .find(|item| item["id"] == "file.save")
+            .expect("команда сохранения");
+        assert_eq!(save["shortcut"], "Ctrl+Shift+S");
+        // Остальные пункты остаются со встроенными сочетаниями.
+        let open = file["items"]
+            .as_array()
+            .expect("пункты")
+            .iter()
+            .find(|item| item["id"] == "file.open")
+            .expect("команда открытия");
+        assert_eq!(open["shortcut"], "Ctrl+O");
+    }
+
+    #[test]
     fn palette_command_is_in_the_catalog() {
         assert!(ids().contains(&"view.commandPalette"));
     }
 
     #[test]
     fn export_command_is_in_the_file_menu() {
-        let catalog = catalog("ru");
+        let catalog = catalog("ru", &crate::keybindings::Keymap::default());
         let file = catalog["groups"]
             .as_array()
             .expect("группы")
@@ -453,7 +502,7 @@ mod tests {
 
     #[test]
     fn catalog_json_lists_items_with_shortcuts() {
-        let catalog = catalog("ru");
+        let catalog = catalog("ru", &crate::keybindings::Keymap::default());
         let groups = catalog["groups"].as_array().expect("группы");
         assert_eq!(groups.len(), GROUPS.len());
         let view = groups

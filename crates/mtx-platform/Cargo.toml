@@ -21,4 +21,6 @@ tao = "0.38"
 wry = "0.58"
 gtk = "0.19"
 webkit2gtk = "3.1.0"
+# Feature `png` включает `cairo_surface_write_to_png`: снимок экспорта (§4.8).
+cairo-rs = { version = "0.22", features = ["png"] }
 muda = "0.22"

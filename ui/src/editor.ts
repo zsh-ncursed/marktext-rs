@@ -10,6 +10,7 @@ import { readPastePayload, resolvePaste } from './paste'
 import { modesExtension, DEFAULT_MODES, type ViewModes } from './modes'
 import { searchHighlighting } from './search'
 import { smartTyping } from './smart'
+import { spellHighlighter } from './spell'
 import { formatToolbar } from './toolbar'
 import {
   createLiveMarkdown,
@@ -134,6 +135,7 @@ function baseExtensions(
     imageResizeHandler(),
     formatToolbar(),
     searchHighlighting,
+    spellHighlighter(),
     keymap.of([...defaultKeymap, ...historyKeymap])
   ]
   if (pasteAsMarkdown) {

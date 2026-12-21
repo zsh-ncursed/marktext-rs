@@ -267,46 +267,27 @@ pub enum Kind {
     },
     /// Прочитать сохранённые предпочтения интерфейса.
     UiPrefsGet,
-    /// Сохранить тему, видимость строки вкладок и outline-панели, корень проекта.
-    UiPrefsSet {
-        theme: Option<String>,
-        tabs: Option<bool>,
-        outline: Option<bool>,
-        /// Пустая строка закрывает проект.
-        project: Option<String>,
-        sidebar: Option<bool>,
-        /// Режим открытия документа: `edit` или `read` (§4.3).
-        default_open_mode: Option<String>,
-        /// Автосохранение (FR-FILE-2).
-        auto_save: Option<bool>,
-        /// Задержка автосохранения, мс.
-        auto_save_delay: Option<u32>,
-        /// Порядок сортировки дерева (§4.6): `title` | `modified` | `created`.
-        file_sort_by: Option<String>,
-        /// Направление сортировки дерева: `asc` | `desc`.
-        file_sort_order: Option<String>,
-        /// Glob-шаблоны исключений дерева (`treePathExcludePatterns`).
-        tree_exclusions: Option<Vec<String>>,
-        /// Показывать открытые файлы в дереве (`openedFilesInSidebar`).
-        opened_files_in_sidebar: Option<bool>,
-        /// Раскрывать дерево до активного файла (`autoRevealInSidebar`).
-        auto_reveal_in_sidebar: Option<bool>,
-        /// Сторона панели оглавления: `left` | `right` (`tocPosition`).
-        toc_position: Option<String>,
-        /// Переносить длинные строки оглавления (`wordWrapInToc`).
-        word_wrap_in_toc: Option<bool>,
-        /// Показывать скрытые файлы в дереве.
-        tree_show_hidden: Option<bool>,
-        /// Язык интерфейса (§4.11): `ru` | `en`.
-        language: Option<String>,
-        /// Пользовательский CSS (§4.10) — безопасная область.
-        custom_css: Option<String>,
-        /// Масштаб интерфейса (§4.10): проценты, 50–200 (0.5×–2.0×).
-        zoom: Option<u8>,
-        /// Скрывать полосы прокрутки (§4.10).
-        hide_scrollbar: Option<bool>,
-        /// Стиль заголовка окна (§4.10): `custom` | `native`.
-        title_bar_style: Option<String>,
+    /// Изменить настройки (§4.9): патч `{ключ: значение}`, проверяется по схеме.
+    SettingsSet {
+        patch: Value,
+    },
+    /// Вернуть все настройки к значениям по умолчанию.
+    SettingsReset,
+    /// Описание схемы настроек: разделы, типы, диапазоны, умолчания.
+    SettingsSchema,
+    /// Импорт настроек и keybindings из Mark Text (§6.3, A7).
+    SettingsImport,
+    /// Действующие пользовательские сочетания и замечания к ним (§4.13).
+    KeymapGet,
+    /// Проверка орфографии (§4.12): неизвестные слова текста.
+    SpellCheck {
+        text: String,
+        language: String,
+    },
+    /// Слово в пользовательский словарь (§4.12).
+    SpellAdd {
+        word: String,
+        language: String,
     },
     /// Диагностическая строка интерфейса в журнал ядра (`MTX_TRACE=1`).
     UiLog {
@@ -363,6 +344,21 @@ pub enum Kind {
     /// Системный диалог печати (§7.12): печатает текущую страницу окна (%7.12).
     /// Интерфейс перед вызовом может сохранить документ; сам диалог открывает ядро.
     Print,
+    /// Растровый снимок документа (§4.8, P1): PNG или JPEG.
+    ImageExport {
+        text: String,
+        source: Option<String>,
+        theme: Option<String>,
+        format: String,
+    },
+    /// Экспорт через внешний pandoc (§4.8, P1).
+    PandocExport {
+        text: String,
+        source: Option<String>,
+        format: String,
+    },
+    /// Доступность pandoc и список его форматов (§7.7).
+    PandocCatalog,
     /// Диалог выбора папки проекта (§4.6); возвращает корень и его содержимое.
     ProjectOpen,
     /// Содержимое одного каталога проекта — дерево грузится по уровням.
@@ -533,64 +529,42 @@ pub fn parse(raw: &str) -> Parsed {
             }
         },
         "ui.prefs.get" => Kind::UiPrefsGet,
-        "ui.prefs.set" => Kind::UiPrefsSet {
-            theme: request
-                .params
-                .get("theme")
-                .and_then(Value::as_str)
-                .map(str::to_owned),
-            tabs: request.params.get("tabs").and_then(Value::as_bool),
-            outline: request.params.get("outline").and_then(Value::as_bool),
-            project: optional_text(&request.params, "project"),
-            sidebar: request.params.get("sidebar").and_then(Value::as_bool),
-            default_open_mode: request
-                .params
-                .get("defaultOpenMode")
-                .and_then(Value::as_str)
-                .map(str::to_owned),
-            auto_save: request.params.get("autoSave").and_then(Value::as_bool),
-            auto_save_delay: request
-                .params
-                .get("autoSaveDelay")
-                .and_then(Value::as_u64)
-                .map(|delay| delay as u32),
-            file_sort_by: optional_text(&request.params, "fileSortBy"),
-            file_sort_order: optional_text(&request.params, "fileSortOrder"),
-            tree_exclusions: request
-                .params
-                .get("treePathExcludePatterns")
-                .and_then(Value::as_array)
-                .map(|items| {
-                    items
-                        .iter()
-                        .filter_map(Value::as_str)
-                        .map(str::to_owned)
-                        .collect()
-                }),
-            opened_files_in_sidebar: request
-                .params
-                .get("openedFilesInSidebar")
-                .and_then(Value::as_bool),
-            auto_reveal_in_sidebar: request
-                .params
-                .get("autoRevealInSidebar")
-                .and_then(Value::as_bool),
-            toc_position: optional_text(&request.params, "tocPosition"),
-            word_wrap_in_toc: request.params.get("wordWrapInToc").and_then(Value::as_bool),
-            tree_show_hidden: request
-                .params
-                .get("treeShowHidden")
-                .and_then(Value::as_bool),
-            language: optional_text(&request.params, "language"),
-            custom_css: optional_text(&request.params, "customCss"),
-            zoom: request
-                .params
-                .get("zoom")
-                .and_then(Value::as_u64)
-                .and_then(|zoom| u8::try_from(zoom).ok())
-                .filter(|zoom| (50..=200).contains(zoom)),
-            hide_scrollbar: request.params.get("hideScrollbar").and_then(Value::as_bool),
-            title_bar_style: optional_text(&request.params, "titleBarStyle"),
+        "ui.prefs.set" => Kind::SettingsSet {
+            patch: request.params.clone(),
+        },
+        "settings.reset" => Kind::SettingsReset,
+        "settings.schema" => Kind::SettingsSchema,
+        "settings.importMarkText" => Kind::SettingsImport,
+        "keymap.get" => Kind::KeymapGet,
+        "spell.check" => match text(&request.params, "text") {
+            Ok(text) => Kind::SpellCheck {
+                text,
+                language: request
+                    .params
+                    .get("language")
+                    .and_then(Value::as_str)
+                    .unwrap_or("en")
+                    .to_owned(),
+            },
+            Err(mut reply) => {
+                reply.id = id;
+                return Parsed::Rejected(reply);
+            }
+        },
+        "spell.add" => match text(&request.params, "word") {
+            Ok(word) => Kind::SpellAdd {
+                word,
+                language: request
+                    .params
+                    .get("language")
+                    .and_then(Value::as_str)
+                    .unwrap_or("en")
+                    .to_owned(),
+            },
+            Err(mut reply) => {
+                reply.id = id;
+                return Parsed::Rejected(reply);
+            }
         },
         "ui.log" => match text(&request.params, "message") {
             Ok(message) => Kind::UiLog { message },
@@ -757,6 +731,33 @@ pub fn parse(raw: &str) -> Parsed {
                 return Parsed::Rejected(reply);
             }
         },
+        "export.image" => match text(&request.params, "text") {
+            Ok(text) => Kind::ImageExport {
+                text,
+                source: optional_text(&request.params, "source"),
+                theme: optional_text(&request.params, "theme"),
+                format: optional_text(&request.params, "format").unwrap_or_else(|| "png".into()),
+            },
+            Err(mut reply) => {
+                reply.id = id;
+                return Parsed::Rejected(reply);
+            }
+        },
+        "export.pandoc" => match (
+            text(&request.params, "text"),
+            text(&request.params, "format"),
+        ) {
+            (Ok(text), Ok(format)) => Kind::PandocExport {
+                text,
+                source: optional_text(&request.params, "source"),
+                format,
+            },
+            (Err(mut reply), _) | (_, Err(mut reply)) => {
+                reply.id = id;
+                return Parsed::Rejected(reply);
+            }
+        },
+        "export.pandocCatalog" => Kind::PandocCatalog,
         "print.dialog" => Kind::Print,
         "project.open" => Kind::ProjectOpen,
         "project.tree" => match text(&request.params, "root") {
@@ -877,34 +878,42 @@ mod tests {
         };
         assert_eq!(
             command.kind,
-            Kind::UiPrefsSet {
-                theme: Some("dark".into()),
-                tabs: Some(false),
-                outline: Some(true),
-                project: None,
-                sidebar: None,
-                default_open_mode: None,
-                auto_save: None,
-                auto_save_delay: None,
-                file_sort_by: None,
-                file_sort_order: None,
-                tree_exclusions: None,
-                opened_files_in_sidebar: None,
-                auto_reveal_in_sidebar: None,
-                toc_position: None,
-                word_wrap_in_toc: None,
-                tree_show_hidden: None,
-                language: None,
-                custom_css: None,
-                zoom: None,
-                hide_scrollbar: None,
-                title_bar_style: None,
+            Kind::SettingsSet {
+                patch: json!({ "theme": "dark", "tabs": false, "outline": true }),
             }
         );
         let Parsed::Command(command) = parse(r#"{"id":4,"method":"ui.prefs.get"}"#) else {
             panic!("ожидалась команда");
         };
         assert_eq!(command.kind, Kind::UiPrefsGet);
+    }
+
+    #[test]
+    fn parses_settings_commands() {
+        // Патч передаётся как есть: проверка значений — в ядре настроек.
+        let Parsed::Command(command) = parse(
+            r#"{"id":9,"method":"ui.prefs.set","params":{"customCss":"x{}","zoom":130,"zoom":300}}"#,
+        ) else {
+            panic!("ожидалась команда");
+        };
+        let Kind::SettingsSet { patch } = command.kind else {
+            panic!("SettingsSet");
+        };
+        assert_eq!(patch["customCss"], "x{}");
+        assert_eq!(patch["zoom"], 300, "дубль-ключ берёт последнее значение");
+        let Parsed::Command(command) = parse(r#"{"id":10,"method":"settings.schema"}"#) else {
+            panic!("ожидалась команда");
+        };
+        assert_eq!(command.kind, Kind::SettingsSchema);
+        let Parsed::Command(command) = parse(r#"{"id":11,"method":"settings.reset"}"#) else {
+            panic!("ожидалась команда");
+        };
+        assert_eq!(command.kind, Kind::SettingsReset);
+        let Parsed::Command(command) = parse(r#"{"id":12,"method":"settings.importMarkText"}"#)
+        else {
+            panic!("ожидалась команда");
+        };
+        assert_eq!(command.kind, Kind::SettingsImport);
     }
 
     #[test]
@@ -927,33 +936,11 @@ mod tests {
     }
 
     #[test]
-    fn parses_theme_list_and_appearance_prefs() {
+    fn parses_theme_list() {
         let Parsed::Command(command) = parse(r#"{"id":7,"method":"theme.list"}"#) else {
             panic!("ожидалась команда");
         };
         assert_eq!(command.kind, Kind::ThemeList);
-        let Parsed::Command(command) = parse(
-            r#"{"id":8,"method":"ui.prefs.set","params":{"customCss":"x{}","zoom":130,"hideScrollbar":true,"titleBarStyle":"native","zoom":300}}"#,
-        ) else {
-            panic!("ожидалась команда");
-        };
-        let Kind::UiPrefsSet {
-            custom_css,
-            zoom,
-            hide_scrollbar,
-            title_bar_style,
-            ..
-        } = command.kind
-        else {
-            panic!("UiPrefsSet");
-        };
-        assert_eq!(custom_css, Some("x{}".into()));
-        assert_eq!(
-            zoom, None,
-            "zoom 300 вне диапазона; дубль-ключ берёт последний"
-        );
-        assert_eq!(hide_scrollbar, Some(true));
-        assert_eq!(title_bar_style, Some("native".into()));
     }
 
     #[test]

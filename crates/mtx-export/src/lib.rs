@@ -146,20 +146,21 @@ pub fn html_plain(title: &str, body: &str) -> String {
 
 /// Имя файла для экспорта: `note.md` → `note.html`, пустое — `untitled.html`.
 pub fn html_file_name(source: Option<&str>) -> String {
-    let stem = source
-        .map(|name| name.rsplit(['/', '\\']).next().unwrap_or(name))
-        .and_then(|name| name.rsplit_once('.').map(|(stem, _)| stem))
-        .filter(|stem| !stem.is_empty());
-    format!("{}.html", stem.unwrap_or("untitled"))
+    file_name_for(source, "html")
 }
 
 /// Имя PDF-файла: `note.md` → `note.pdf`, пустое — `untitled.pdf` (§4.8).
 pub fn pdf_file_name(source: Option<&str>) -> String {
+    file_name_for(source, "pdf")
+}
+
+/// Имя файла экспорта с нужным расширением: `note.md` → `note.<ext>` (§4.8).
+pub fn file_name_for(source: Option<&str>, extension: &str) -> String {
     let stem = source
         .map(|name| name.rsplit(['/', '\\']).next().unwrap_or(name))
         .and_then(|name| name.rsplit_once('.').map(|(stem, _)| stem))
         .filter(|stem| !stem.is_empty());
-    format!("{}.pdf", stem.unwrap_or("untitled"))
+    format!("{}.{extension}", stem.unwrap_or("untitled"))
 }
 
 /// Заголовок страницы: первый заголовок документа, иначе имя файла без расширения.
