@@ -84,7 +84,8 @@ fn print_usage() {
          из ~/.config/marktext-rs/window.json.\n\n\
          Параметры:\n  \
          -h, --help      эта справка\n  \
-         -V, --version   версия\n",
+         -V, --version   версия\n  \
+         --new           новое окно вместо открытия в работающем\n",
         env!("CARGO_PKG_VERSION")
     );
 }
@@ -297,9 +298,11 @@ fn main() -> wry::Result<()> {
     let mut modescheck = false;
     let mut windowcheck = false;
     let mut pdfcheck = false;
+    let mut new_window = false;
     for arg in std::env::args_os().skip(1) {
         match arg.to_str() {
             Some("--bench") => bench = true,
+            Some("--new") => new_window = true,
             Some("--pastecheck") => pastecheck = true,
             Some("--imecheck") => imecheck = true,
             Some("--modescheck") => modescheck = true,
@@ -324,8 +327,9 @@ fn main() -> wry::Result<()> {
         .map(|arg| files::arg_path(&arg))
         .collect();
 
-    // §7.10: файл из второго запуска открывается вкладкой в уже работающем окне.
-    if !startup.is_empty() && single::forward(&startup) {
+    // §7.10: файл из второго запуска открывается вкладкой в уже работающем
+    // окне; `--new` просит первое окно — новое окно, пути — его вкладками.
+    if (!startup.is_empty() || new_window) && single::forward(&startup, new_window) {
         return Ok(());
     }
 

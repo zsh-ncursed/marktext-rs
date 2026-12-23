@@ -1600,6 +1600,7 @@ dependencies = [
  "mtx-markdown",
  "mtx-search",
  "muda",
+ "serde",
  "serde_json",
  "tao",
  "webkit2gtk",

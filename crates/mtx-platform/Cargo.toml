@@ -15,6 +15,7 @@ mtx-export = { path = "../mtx-export" }
 mtx-ipc = { path = "../mtx-ipc" }
 mtx-markdown = { path = "../mtx-markdown" }
 mtx-search = { path = "../mtx-search" }
+serde.workspace = true
 serde_json.workspace = true
 encoding_rs = "0.8"
 tao = "0.38"
