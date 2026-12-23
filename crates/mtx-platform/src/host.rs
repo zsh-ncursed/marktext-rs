@@ -353,6 +353,24 @@ impl Host {
         }
     }
 
+    /// Опции разбора документа (§4.1.3) из действующих настроек: расширения
+    /// Mark Text включаются и выключаются теми же ключами, что показывает
+    /// окно настроек.
+    fn document_options(&self) -> mtx_markdown::ParseOptions {
+        let settings = self.settings.borrow();
+        let mut options = mtx_markdown::ParseOptions::marktext();
+        let ext = &mut options.extensions;
+        ext.tex_math_dollars = settings.get_bool("texMathDollars");
+        ext.tex_math_gfm = settings.get_bool("texMathGFM");
+        ext.tex_math_single_backslash = settings.get_bool("texMathSingleBackslash");
+        ext.tex_math_double_backslash = settings.get_bool("texMathDoubleBackslash");
+        ext.github_alerts = settings.get_bool("githubAlerts");
+        ext.super_sub_script = settings.get_bool("superSubScript");
+        ext.highlight = settings.get_bool("highlightSyntax");
+        ext.inline_diff = settings.get_bool("inlineDiff");
+        options
+    }
+
     /// Импорт из Mark Text (§6.3, A7): настройки, клавиши и восстановленные
     /// вкладки. Итог отдаётся интерфейсу тостом; каталога нет — код ошибки.
     fn import_mark_text(&self) -> Reply {
@@ -479,11 +497,12 @@ impl Host {
         theme: Option<&str>,
         plain: bool,
     ) -> Reply {
-        let page = mtx_export::export(
+        let page = mtx_export::export_with_options(
             text,
             source,
             mtx_export::Theme::from_preference(theme),
             plain,
+            &self.document_options(),
         );
         let suggested = mtx_export::html_file_name(source);
         let Some(path) = dialog::pick_save_html(self.window.upcast_ref(), Some(&suggested)) else {
@@ -522,11 +541,12 @@ impl Host {
         orientation: Option<&str>,
         margin_mm: Option<u32>,
     ) -> Reply {
-        let page = mtx_export::export(
+        let page = mtx_export::export_with_options(
             text,
             source,
             mtx_export::Theme::from_preference(theme),
             false,
+            &self.document_options(),
         );
         let options = crate::pdf::PdfOptions {
             page_size: match page_size {
@@ -561,11 +581,12 @@ impl Host {
         theme: Option<&str>,
         format: &str,
     ) -> Reply {
-        let page = mtx_export::export(
+        let page = mtx_export::export_with_options(
             text,
             source,
             mtx_export::Theme::from_preference(theme),
             false,
+            &self.document_options(),
         );
         let format = crate::snapshot::ImageFormat::from_name(format);
         let suggested = mtx_export::file_name_for(source, format.extension());
@@ -863,8 +884,7 @@ impl Host {
                 Reply::ok(id, json!({}))
             }
             Kind::MarkdownToHtml { text } => {
-                let html =
-                    mtx_markdown::to_html_document(&text, &mtx_markdown::ParseOptions::marktext());
+                let html = mtx_markdown::to_html_document(&text, &self.document_options());
                 Reply::ok(id, json!({ "html": html }))
             }
             Kind::ExportHtml {

@@ -24,9 +24,19 @@ import {
 } from '@codemirror/view'
 import type { SyntaxNode } from '@lezer/common'
 
+import { DiagramWidget, isRenderableDiagram, setDiagramTheme } from './diagrams'
 import { ImageWidget, resolveImageUrl } from './images'
 
 const MAX_INLINE_MARK_LENGTH = 4
+
+/** Тема диаграмм: 'dark'/'default' по активной теме документа. */
+let diagramTheme = 'default'
+
+/** Переключает тему mermaid (§5.4 п.7: кэш привязан к теме). */
+export function setWysiwygDiagramTheme(theme: string): void {
+  diagramTheme = theme === 'dark' ? 'dark' : 'default'
+  setDiagramTheme(diagramTheme)
+}
 
 /** Запас строк сверх видимой области: прокрутка на строку-две не должна перестраивать набор. */
 const VIEWPORT_MARGIN_LINES = 20
@@ -45,6 +55,19 @@ const MARK_CLASSES: Record<string, string> = {
 
 const HEADING_RE = /^(?:ATX|Setext)Heading([1-6])$/
 
+/** Типы GitHub Alerts (§4.1.3): `> [!NOTE]`, `> [!TIP]` и т.д. */
+const ALERT_TYPES = ['note', 'tip', 'important', 'warning', 'caution'] as const
+export type AlertType = (typeof ALERT_TYPES)[number]
+
+/** Тип алерта blockquote, начинающегося строкой `[!TYPE]`; `null` — не алерт. */
+export function alertTypeOf(text: string): AlertType | null {
+  const found = /(?:^|\>)\s*\[!(\w+)\]/.exec(text)
+  const type = found?.[1]?.toLowerCase()
+  return type && (ALERT_TYPES as readonly string[]).includes(type)
+    ? (type as AlertType)
+    : null
+}
+
 /** Стиль текста inline-разметки: контейнеры `Emphasis`, `StrongEmphasis` и
  *  `Strikethrough` оборачивают текст маркерами (`*`, `**`, `~~`), которые
  *  ниже прячутся `replace`-ом. Сам текст должен стать жирным/курсивным/
@@ -54,7 +77,11 @@ const TEXT_STYLE_CLASS: Record<string, string> = {
   Emphasis: 'cm-mark-em',
   StrongEmphasis: 'cm-mark-strong',
   Strikethrough: 'cm-mark-strike',
-  InlineCode: 'cm-mark-code'
+  InlineCode: 'cm-mark-code',
+  // Расширения Mark Text (§4.1.3): парсер MARKTEXT_INLINE даёт узлы
+  // Superscript/Subscript с теми же парами `*Mark`-границ.
+  Superscript: 'cm-mark-sup',
+  Subscript: 'cm-mark-sub'
 }
 
 class TaskCheckboxWidget extends WidgetType {
@@ -213,6 +240,20 @@ function sizedImageAt(state: EditorState, from: number, to: number): ImageTarget
   return found ? sizedInfo(found) : null
 }
 
+/** Диапазоны `==выделение==` (§4.1.3): lezer этот синтаксис не разбирает. */
+export function highlightRanges(
+  state: EditorState,
+  range: DocRange
+): [number, number][] {
+  const out: [number, number][] = []
+  const text = state.doc.sliceString(range.from, range.to)
+  const re = /==([^=\n]+?)==/g
+  for (let match = re.exec(text); match; match = re.exec(text)) {
+    out.push([range.from + match.index, range.from + match.index + match[0].length])
+  }
+  return out
+}
+
 /**
  * Строит декорации для диапазона `range` (по умолчанию — весь документ).
  * Обход `syntaxTree` ограничен диапазоном, поэтому стоимость пропорциональна
@@ -230,6 +271,17 @@ export function buildDecorations(
 
   // `none` — контрольная точка: тот же редактор и та же разметка, но без декораций.
   if (mode === 'none') return Decoration.none
+
+  // `==выделение==` (§4.1.3): стиль на текст, маркеры прячутся общим путём
+  // снизу по своим диапазонам. На строке с курсором остаётся исходник.
+  if (mode === 'full') {
+    for (const [hlFrom, hlTo] of highlightRanges(state, { from, to })) {
+      if (state.doc.lineAt(hlFrom).number === cursorLine) continue
+      ranges.push(Decoration.mark({ class: 'cm-mark-highlight' }).range(hlFrom + 2, hlTo - 2))
+      ranges.push(Decoration.replace({ class: 'cm-mark' }).range(hlFrom, hlFrom + 2))
+      ranges.push(Decoration.replace({ class: 'cm-mark' }).range(hlTo - 2, hlTo))
+    }
+  }
 
   // Картинки с ` =ШxВ` GFM не разбирает, поэтому добавляем их отдельно.
   // На строке с курсором и для сетевых адресов оставляем обычную разметку.
@@ -276,6 +328,21 @@ export function buildDecorations(
         return
       }
 
+      // GitHub Alerts: у Blockquote с `[!TYPE]` на первой строке все строки
+      // блока получают класс типа; сам маркер остаётся видимым в исходнике.
+      if (node.name === 'Blockquote') {
+        const first = state.doc.lineAt(node.from)
+        const type = alertTypeOf(first.text.replace(/^\s*>\s*/, ''))
+        if (type) {
+          for (let no = first.number; ; no++) {
+            if (no > state.doc.lines) break
+            const line = state.doc.line(no)
+            if (line.from >= node.to) break
+            ranges.push(Decoration.line({ class: `cm-alert cm-alert-${type}` }).range(line.from))
+          }
+        }
+      }
+
       // Контент emphasis/strong/strike: стиль на диапазон между открывающим
       // и закрывающим маркерами; сами маркеры прячем ниже (`replace`).
       const textClass = TEXT_STYLE_CLASS[node.name]
@@ -314,6 +381,27 @@ export function buildDecorations(
           }).range(node.from, node.to)
         )
         return false
+      }
+
+      // Диаграммы (§4.1.3): fence с языком mermaid вне активной строки
+      // заменяется на SVG-виджет; исходник правится на активной строке.
+      if (node.name === 'FencedCode' && !active && mode === 'full' && node.from >= from && node.to <= to) {
+        const info = node.node.getChild('CodeInfo')
+        const lang = info ? state.doc.sliceString(info.from, info.to).trim().toLowerCase() : ''
+        if (isRenderableDiagram(lang)) {
+          const open = node.node.firstChild
+          const source = open
+            ? state.doc.sliceString(open.to, node.to).replace(/\n?[^\n]*$/, '')
+            : ''
+          if (source.trim()) {
+            ranges.push(
+              Decoration.replace({
+                widget: new DiagramWidget(source, diagramTheme)
+              }).range(node.from, node.to)
+            )
+            return false
+          }
+        }
       }
 
       // Локальную картинку показываем как <img>. На строке с курсором и в

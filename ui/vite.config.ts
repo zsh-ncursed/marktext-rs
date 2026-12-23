@@ -18,6 +18,10 @@ export default defineConfig({
         manualChunks: id => {
           if (!id.includes('node_modules')) return undefined
           if (id.includes('turndown')) return 'paste'
+          // Mermaid (§4.1.3) — только при первом fence `mermaid`.
+          if (id.includes('mermaid')) return 'diagrams'
+          // KaTeX (§4.1.3) грузится только при первой найденной формуле.
+          if (id.includes('katex')) return 'math'
           return 'editor'
         }
       }

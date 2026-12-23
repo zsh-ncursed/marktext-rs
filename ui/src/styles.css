@@ -327,3 +327,20 @@ body.spell-off #editor .cm-spell-error { text-decoration: none; }
 
 /* Focus mode (§4.3): строки вне активного абзаца приглушаются. */
 #editor .cm-focus-dim { opacity: 0.35; }
+
+/* Математика §4.1.3: виджеты KaTeX. */
+#editor .cm-math { display: inline-block; }
+#editor .cm-math-inline { vertical-align: baseline; }
+#editor .cm-math-display { display: block; text-align: center; padding: 4px 0; }
+
+/* Inline-расширения §4.1.3: sup/sub/highlight. */
+#editor .cm-mark-sup { vertical-align: super; font-size: 0.85em; }
+#editor .cm-mark-sub { vertical-align: sub; font-size: 0.85em; }
+#editor .cm-mark-highlight { background: color-mix(in srgb, var(--mtx-accent, #c96) 22%, transparent); border-radius: 2px; }
+
+/* GitHub Alerts §4.1.3. */
+#editor .cm-alert-note    { border-left: 3px solid #4a88ff; }
+#editor .cm-alert-tip     { border-left: 3px solid #35b46a; }
+#editor .cm-alert-important { border-left: 3px solid #a06bff; }
+#editor .cm-alert-warning { border-left: 3px solid #e5a50a; }
+#editor .cm-alert-caution { border-left: 3px solid #e5534b; }

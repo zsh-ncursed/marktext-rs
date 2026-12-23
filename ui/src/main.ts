@@ -5,6 +5,8 @@ import { redo, selectAll, undo } from '@codemirror/commands'
 import type { Compartment, EditorState } from '@codemirror/state'
 
 import { blockInsertSpec, QUICK_INSERT_TEMPLATES } from './blocks'
+import { setMathEnabled } from './math'
+import { setWysiwygDiagramTheme } from './wysiwyg'
 import { tabIdAtPoint } from './drop'
 import { createEditor, createTabState, type EditorHandle } from './editor'
 import { applyFormat, formatSelection, insertLinkSelection, type InlineKind } from './format'
@@ -309,6 +311,11 @@ function boot(): void {
   const applyTheme = (theme: string): void => {
     if (theme === 'system') delete document.documentElement.dataset.theme
     else document.documentElement.dataset.theme = theme
+    // Тема диаграмм §4.1.3: тёмная/светлая mermaid-тема из настроек.
+    const dark = theme === 'system'
+      ? window.matchMedia('(prefers-color-scheme: dark)').matches
+      : document.documentElement.dataset.theme === 'dark' || isDarkPreset(theme)
+    setWysiwygDiagramTheme(dark ? darkTheme : lightTheme)
   }
   interface PrefsPatch {
     theme?: string
@@ -645,6 +652,16 @@ function boot(): void {
   let autoSave = false
   let autoSaveDelay = 5000
   let autoSaveTimer: number | null = null
+
+  /** Рендер математики §4.1.3 (настройка `texMathDollars`). */
+  let mathEnabled = true
+  /** Темы mermaid §4.1.3 из настроек. */
+  let lightTheme = 'default'
+  let darkTheme = 'dark'
+
+  /** Тёмная ли тема по имени пресета (токены `dark`, `night` и др.). */
+  const isDarkPreset = (theme: string): boolean =>
+    /dark|night|monokai|dracula|gruvbox-dark|kanagawa|obsidian|synthwave/.test(theme)
 
   const scheduleAutoSave = (): void => {
     if (!autoSave) return
@@ -1090,6 +1107,22 @@ function boot(): void {
         break
       case 'autoSave':
         autoSave = value === true
+        break
+      case 'texMathDollars':
+        mathEnabled = value !== false
+        editor.view.dispatch({ effects: setMathEnabled.of(mathEnabled) })
+        break
+      case 'mermaidLightTheme':
+        if (typeof value === 'string' && value) {
+          lightTheme = value
+          applyTheme(typeof settingsValues.theme === 'string' ? settingsValues.theme : 'system')
+        }
+        break
+      case 'mermaidDarkTheme':
+        if (typeof value === 'string' && value) {
+          darkTheme = value
+          applyTheme(typeof settingsValues.theme === 'string' ? settingsValues.theme : 'system')
+        }
         break
       case 'autoSaveDelay':
         if (typeof value === 'number' && value >= 500) autoSaveDelay = value

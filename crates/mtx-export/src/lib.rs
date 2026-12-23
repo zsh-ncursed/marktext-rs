@@ -251,7 +251,25 @@ fn embed_images(body: &str, base: &Path) -> String {
 /// в документе нет заголовка, и каталог для встраивания локальных картинок.
 /// `plain` — вариант без стилей (картинки остаются путями).
 pub fn export(markdown: &str, source: Option<&str>, theme: Theme, plain: bool) -> String {
-    let mut options = mtx_markdown::ParseOptions::marktext();
+    export_with_options(
+        markdown,
+        source,
+        theme,
+        plain,
+        &mtx_markdown::ParseOptions::marktext(),
+    )
+}
+
+/// Экспорт с явно заданными опциями разбора: настройки расширений (§4.1.3)
+/// приходят от ядра платформы, чтобы экспорт совпадал с разбором в редакторе.
+pub fn export_with_options(
+    markdown: &str,
+    source: Option<&str>,
+    theme: Theme,
+    plain: bool,
+    parse_options: &mtx_markdown::ParseOptions,
+) -> String {
+    let mut options = parse_options.clone();
     // Подсветка нужна только странице: классы syntect плюс CSS из `styles`.
     options.highlight_code = !plain;
     let document = mtx_markdown::parse_document(markdown, &options);

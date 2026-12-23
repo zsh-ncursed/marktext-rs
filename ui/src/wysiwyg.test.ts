@@ -2,12 +2,14 @@
 import { markdown } from '@codemirror/lang-markdown'
 import { syntaxTree } from '@codemirror/language'
 import { EditorState } from '@codemirror/state'
-import { GFM } from '@lezer/markdown'
+import { Emoji, GFM, Subscript, Superscript } from '@lezer/markdown'
 import { afterEach, describe, expect, it } from 'vitest'
 
 import { setDocumentPath } from './images'
 import {
+  alertTypeOf,
   buildDecorations,
+  highlightRanges,
   imageAt,
   imageSizeSpec,
   linkHideRanges,
@@ -28,7 +30,7 @@ function makeState(doc: string, cursorLine = 0): EditorState {
   return EditorState.create({
     doc: withCursor,
     selection: { anchor },
-    extensions: [markdown({ extensions: GFM })]
+    extensions: [markdown({ extensions: [GFM, Subscript, Superscript, Emoji] })]
   })
 }
 
@@ -365,5 +367,68 @@ describe('imageAt', () => {
     const info = imageAt(state, 4)!
     expect(imageSizeSpec(state, info, 0, 200)).toBeNull()
     expect(imageSizeSpec(state, info, 300, 200)).toBeNull()
+  })
+})
+
+describe('inline-расширения §4.1.3', () => {
+  it('highlightRanges находит ==выделение==', () => {
+    const doc = 'a ==важно== b'
+    const state = makeState(doc, 1)
+    expect(highlightRanges(state, { from: 0, to: doc.length })).toEqual([[2, 11]])
+  })
+
+  it('двойные == не открываются внутри ==', () => {
+    const doc = '==a== и ==b=='
+    const state = makeState(doc, 1)
+    const ranges = highlightRanges(state, { from: 0, to: doc.length })
+    expect(ranges).toEqual([[0, 5], [8, 13]])
+  })
+
+  it('выделение без пары не находится', () => {
+    const doc = 'a ==b'
+    const state = makeState(doc, 1)
+    expect(highlightRanges(state, { from: 0, to: doc.length })).toEqual([])
+  })
+
+  it('sup/sub декорируются содержимым и скрытыми маркерами', () => {
+    // Декорации для узлов Superscript/Subscript берутся из TEXT_STYLE_CLASS
+    // (стиль текста) и общего скрытия `*Mark`. Проверяем через набор:
+    const doc = 'x^2^ y~1~\n'
+    const set = buildDecorations(makeState(doc, 1))
+    let marks = 0
+    let replaced = 0
+    const iter = set.iter()
+    while (iter.value) {
+      if (iter.value.spec.class?.includes('cm-mark-sup')) marks++
+      if (iter.value.spec.class?.includes('cm-mark-sub')) marks++
+      if (iter.value.point) replaced++
+      iter.next()
+    }
+    expect(marks).toBe(2)
+    expect(replaced).toBeGreaterThanOrEqual(4) // по два маркера на каждую пару
+  })
+})
+
+describe('GitHub Alerts §4.1.3', () => {
+  it('тип по маркеру без учёта регистра', () => {
+    expect(alertTypeOf('> [!NOTE]')).toBe('note')
+    expect(alertTypeOf('> [!tip]')).toBe('tip')
+    expect(alertTypeOf('[!WARNING]')).toBe('warning')
+  })
+
+  it('неизвестный тип и обычная цитата дают null', () => {
+    expect(alertTypeOf('> [!UNKNOWN]')).toBeNull()
+    expect(alertTypeOf('> обычная цитата')).toBeNull()
+  })
+
+  it('строки алерта получают класс типа', () => {
+    const doc = '> [!NOTE]\n> текст\n\nобычный текст\n'
+    const set = buildDecorations(makeState(doc, 4))
+    const classes: string[] = []
+    for (const iter = set.iter(); iter.value; iter.next()) {
+      const cls = iter.value.spec.class
+      if (typeof cls === 'string' && cls.includes('cm-alert')) classes.push(cls)
+    }
+    expect(classes).toEqual(['cm-alert cm-alert-note', 'cm-alert cm-alert-note'])
   })
 })

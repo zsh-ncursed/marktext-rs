@@ -2,11 +2,16 @@ import { history, historyKeymap } from '@codemirror/commands'
 import { defaultKeymap } from '@codemirror/commands'
 import { markdown } from '@codemirror/lang-markdown'
 import { foldGutter, foldKeymap } from '@codemirror/language'
-import { GFM } from '@lezer/markdown'
+import { Emoji, GFM, Subscript, Superscript } from '@lezer/markdown'
+
+/** Расширения Mark Text (§4.1.3): над-/подстрочные и emoji распознаются
+ *  синтаксическим деревом, чтобы декорации видели границы узлов. */
+const MARKTEXT_INLINE = [GFM, Subscript, Superscript, Emoji]
 import { Compartment, EditorState, type Extension } from '@codemirror/state'
 import { EditorView, drawSelection, keymap } from '@codemirror/view'
 
 import { readPastePayload, resolvePaste } from './paste'
+import { mathRendering } from './math'
 import { modesExtension, DEFAULT_MODES, type ViewModes } from './modes'
 import { searchHighlighting } from './search'
 import { smartTyping } from './smart'
@@ -134,6 +139,7 @@ function baseExtensions(
     imageClickHandler(),
     imageResizeHandler(),
     formatToolbar(),
+    mathRendering(),
     searchHighlighting,
     spellHighlighter(),
     keymap.of([...defaultKeymap, ...historyKeymap])
@@ -171,7 +177,7 @@ export function createTabState(doc: string, options: TabStateOptions = {}): TabD
   const modes = new Compartment()
   const mode = options.decorationMode ?? 'full'
   const extensions = [
-    markdown({ extensions: GFM }),
+    markdown({ extensions: MARKTEXT_INLINE }),
     decorations.of(decorationExtensions(options.decorations ?? true, mode)),
     modes.of(modesExtension(DEFAULT_MODES)),
     ...baseExtensions(options.pasteAsMarkdown ?? true, options.onChange)
@@ -229,7 +235,7 @@ export function createEditor({
   }
 
   const enableLanguage = (): void => {
-    view.dispatch({ effects: language.reconfigure([markdown({ extensions: GFM })]) })
+    view.dispatch({ effects: language.reconfigure([markdown({ extensions: MARKTEXT_INLINE })]) })
     setDecorations(decorations)
     done()
   }
