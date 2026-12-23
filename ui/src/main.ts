@@ -5,6 +5,7 @@ import { redo, selectAll, undo } from '@codemirror/commands'
 import type { Compartment, EditorState } from '@codemirror/state'
 
 import { blockInsertSpec, QUICK_INSERT_TEMPLATES } from './blocks'
+import { showToast } from './toast'
 import { setMathEnabled } from './math'
 import { setWysiwygDiagramTheme } from './wysiwyg'
 import { tabIdAtPoint } from './drop'
@@ -608,6 +609,29 @@ function boot(): void {
     })
   }
 
+  /** Перезагружает вкладку с диска (FR-FILE-9); из диалога и из toast-действия. */
+  const reloadTabFromDisk = async (tab: Tab): Promise<void> => {
+    const fresh = await send('doc.openPath', { path: tab.path })
+    if (fresh.error) {
+      showToast(`${t('toast.reloadFailed')} «${displayName(tab)}»: ${describe(fresh)}`, {
+        kind: 'error'
+      })
+      return
+    }
+    const text = String(fresh.ok?.text ?? '')
+    const state = tab.state.update({
+      changes: { from: 0, to: tab.state.doc.length, insert: text }
+    })
+    tab.state = state.state
+    if (tab === active) {
+      editor.view.setState(tab.state)
+      repath(tab)
+    }
+    tab.dirty = false
+    renderTabs()
+    showStatus('перезагружен')
+  }
+
   /** Проверяет, изменился ли файл на диске; если да — спрашивает о перезагрузке. */
   const checkExternalChanges = async (): Promise<void> => {
     for (const tab of [...tabs]) {
@@ -623,28 +647,24 @@ function boot(): void {
           : Number(reply.ok?.modified)
       }
       if (now.len === before.len && now.modified === before.modified) continue
-      // Файл изменился снаружи: не затираем правки молча.
+      // Файл изменился снаружи: не затираем правки молча (§7.8 — toast с действием).
       fileStamps.set(tab.id, now)
       if (tab.dirty) {
         showStatus(`файл изменён на диске: ${displayName(tab)}`)
+        showToast(`${t('toast.externalChange')} «${displayName(tab)}»`, {
+          kind: 'error',
+          action: {
+            label: t('toast.reload'),
+            onClick: () => {
+              void reloadTabFromDisk(tab)
+            }
+          }
+        })
         continue
       }
       const choice = await askClose(`Файл «${displayName(tab)}» изменён на диске. Перезагрузить?`)
       if (choice === 'cancel') continue
-      const fresh = await send('doc.openPath', { path: tab.path })
-      if (fresh.error) continue
-      const text = String(fresh.ok?.text ?? '')
-      const state = tab.state.update({
-        changes: { from: 0, to: tab.state.doc.length, insert: text }
-      })
-      tab.state = state.state
-      if (tab === active) {
-        editor.view.setState(tab.state)
-        repath(tab)
-      }
-      tab.dirty = false
-      renderTabs()
-      showStatus('перезагружен')
+      await reloadTabFromDisk(tab)
     }
   }
 
@@ -918,7 +938,13 @@ function boot(): void {
         })
       : await send('doc.saveAs', { text })
     if (reply.error) {
-      if (reply.error.code !== 'CANCELLED') showStatus(describe(reply))
+      if (reply.error.code !== 'CANCELLED') {
+        showStatus(describe(reply))
+        showToast(`${t('toast.saveFailed')} «${displayName(tab)}»: ${describe(reply)}`, {
+          kind: 'error',
+          action: { label: t('toast.retry'), onClick: () => void saveTab(tab) }
+        })
+      }
       return false
     }
     tab.path = String(reply.ok?.path ?? tab.path ?? '')
@@ -965,6 +991,14 @@ function boot(): void {
    * путь и пишет страницу. Параметры задаёт диалог экспорта (§7.7): `theme`
    * и `plain`.
    */
+  /** Ошибка экспорта (§7.8): статус + toast без автозакрытия, повтор по кнопке. */
+  const exportFailed = (kind: string, retry: () => void): void => {
+    showToast(`${t('toast.exportFailed')} (${kind})`, {
+      kind: 'error',
+      action: { label: t('toast.retry'), onClick: retry }
+    })
+  }
+
   const exportHtml = async (theme: string, plain: boolean): Promise<void> => {
     if (!active) return
     const reply = await send('export.html', {
@@ -974,7 +1008,10 @@ function boot(): void {
       plain
     })
     if (reply.error) {
-      if (reply.error.code !== 'CANCELLED') showStatus(describe(reply))
+      if (reply.error.code !== 'CANCELLED') {
+        showStatus(describe(reply))
+        exportFailed('html', () => void exportHtml(theme, plain))
+      }
       return
     }
     const path = String(reply.ok?.path ?? '')
@@ -1005,7 +1042,10 @@ function boot(): void {
       marginMm
     })
     if (reply.error) {
-      if (reply.error.code !== 'CANCELLED') showStatus(describe(reply))
+      if (reply.error.code !== 'CANCELLED') {
+        showStatus(describe(reply))
+        exportFailed('pdf', () => void exportPdf(theme, pageSize, orientation, marginMm))
+      }
       return
     }
     const path = String(reply.ok?.path ?? '')
@@ -1023,7 +1063,10 @@ function boot(): void {
       format
     })
     if (reply.error) {
-      if (reply.error.code !== 'CANCELLED') showStatus(describe(reply))
+      if (reply.error.code !== 'CANCELLED') {
+        showStatus(describe(reply))
+        exportFailed(format, () => void exportImage(theme, format))
+      }
       return
     }
     const path = String(reply.ok?.path ?? '')
@@ -1040,6 +1083,7 @@ function boot(): void {
     })
     if (reply.error) {
       showStatus(describe(reply))
+      exportFailed(format, () => void exportPandoc(format))
       return
     }
     const path = String(reply.ok?.path ?? '')

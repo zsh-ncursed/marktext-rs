@@ -361,5 +361,12 @@
   "dialog.exportPandocMissing": "pandoc не найден в PATH",
   "status.exporting": "экспорт…",
   "settings.option.language.ru": "Русский",
-  "settings.option.language.en": "English"
+  "settings.option.language.en": "English",
+  "toast.retry": "Повторить",
+  "toast.reload": "Перезагрузить",
+  "toast.close": "Закрыть",
+  "toast.saveFailed": "Не сохранён файл",
+  "toast.exportFailed": "Сбой экспорта",
+  "toast.externalChange": "Файл изменён на диске:",
+  "toast.reloadFailed": "Не удалось перечитать"
 }
