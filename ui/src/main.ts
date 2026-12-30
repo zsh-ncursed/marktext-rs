@@ -292,6 +292,10 @@ function boot(): void {
   }
   tabs.push(initial)
   active = initial
+  // Стартовую вкладку ставим в состояние редактора сразу (как addTab): без
+  // этого её компартменты декораций/режимов не в текущем состоянии вью, и
+  // переключение режимов кнопкой (§4.3) на стартовой странице ничего не меняет.
+  editor.view.setState(initialDocument.state)
 
   const log = (message: string): void => {
     void send('ui.log', { message })

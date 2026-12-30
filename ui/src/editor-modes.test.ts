@@ -49,6 +49,34 @@ describe('декорации редактора через файловый сл
     editor.view.destroy()
   })
 
+  it('стартовая вкладка: режимы действуют после установки состояния вью', async () => {
+    // Баг стартовой страницы: кнопка режимов ничего не меняла, пока состояние
+    // стартовой вкладки не устанавливалось во вью (см. bootstrap в main.ts).
+    const host = document.createElement('div')
+    document.body.append(host)
+    const editor = createEditor({ parent: host, doc: '# marktext-rs', deferLanguage: true })
+    await editor.languageReady
+
+    const starter = createTabState('### marktext-rs\n\n**жирный**', {})
+    editor.view.setState(starter.state) // ровно то, что делает main.ts при старте
+
+    // Чтение: маркеры скрыты даже на строке курсора.
+    editor.setDecorations(true, 'view', starter.decorations)
+    await frame()
+    const viewing = editor.view.contentDOM.textContent ?? ''
+    expect(viewing).not.toContain('###')
+    expect(viewing).not.toContain('**')
+
+    // Правка: вся разметка снова видна.
+    editor.setDecorations(false, 'view', starter.decorations)
+    await frame()
+    const editing = editor.view.contentDOM.textContent ?? ''
+    expect(editing).toContain('### marktext-rs')
+    expect(editing).toContain('**жирный**')
+
+    editor.view.destroy()
+  })
+
   it('исходник документа не трогается декорациями', async () => {
     const host = document.createElement('div')
     document.body.append(host)
