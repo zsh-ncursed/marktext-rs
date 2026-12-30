@@ -114,11 +114,13 @@ class TaskCheckboxWidget extends WidgetType {
 }
 
 /**
- * Режим построения декораций. `full` — рабочий. Остальные нужны только замерам:
- * они по одному убирают подозреваемых в стоимости раскладки, чтобы понять, что
- * именно даёт 6 мс сверх «голого» редактора (docs/BENCH.md, §9.2 п.1).
+ * Режим построения декораций. `full` — рабочий. `view` — просмотр (§4.3):
+ * маркеры прячутся даже на строке курсора, чтобы не осталось ни одного
+ * символа разметки. Остальные нужны только замерам: они по одному убирают
+ * подозреваемых в стоимости раскладки, чтобы понять, что именно даёт 6 мс
+ * сверх «голого» редактора (docs/BENCH.md, §9.2 п.1).
  */
-export type DecorationMode = 'full' | 'no-headings' | 'no-replace' | 'none'
+export type DecorationMode = 'full' | 'view' | 'no-headings' | 'no-replace' | 'none'
 
 export interface DocRange {
   from: number
@@ -269,14 +271,18 @@ export function buildDecorations(
   const from = range ? range.from : 0
   const to = range ? range.to : state.doc.length
 
+  // `full` и `view` рисуют всё (картинки, диаграммы, чекбоксы); `view`
+  // дополнительно прячет маркеры на строке курсора.
+  const isFull = mode === 'full' || mode === 'view'
+
   // `none` — контрольная точка: тот же редактор и та же разметка, но без декораций.
   if (mode === 'none') return Decoration.none
 
   // `==выделение==` (§4.1.3): стиль на текст, маркеры прячутся общим путём
   // снизу по своим диапазонам. На строке с курсором остаётся исходник.
-  if (mode === 'full') {
+  if (isFull) {
     for (const [hlFrom, hlTo] of highlightRanges(state, { from, to })) {
-      if (state.doc.lineAt(hlFrom).number === cursorLine) continue
+      if (mode === 'full' && state.doc.lineAt(hlFrom).number === cursorLine) continue
       ranges.push(Decoration.mark({ class: 'cm-mark-highlight' }).range(hlFrom + 2, hlTo - 2))
       ranges.push(Decoration.replace({ class: 'cm-mark' }).range(hlFrom, hlFrom + 2))
       ranges.push(Decoration.replace({ class: 'cm-mark' }).range(hlTo - 2, hlTo))
@@ -287,16 +293,16 @@ export function buildDecorations(
   // На строке с курсором и для сетевых адресов оставляем обычную разметку.
   const sized = sizedImages(state, { from, to }).filter(
     item =>
-      mode === 'full' &&
+      isFull &&
       item.from >= from &&
       item.to <= to &&
-      state.doc.lineAt(item.from).number !== cursorLine &&
+      (mode === 'view' || state.doc.lineAt(item.from).number !== cursorLine) &&
       resolveImageUrl(item.parts.target) !== null
   )
   const covered = (nodeFrom: number, nodeTo: number): boolean =>
     sized.some(item => nodeFrom < item.to && nodeTo > item.from)
 
-  if (mode === 'full') {
+  if (isFull) {
     for (const item of sized) {
       const url = resolveImageUrl(item.parts.target)
       if (!url) continue
@@ -373,7 +379,7 @@ export function buildDecorations(
 
       // Чекбокс task-list остаётся кликабельным и на строке с курсором:
       // это отдельный интерактивный элемент, а не маркер разметки.
-      if (node.name === 'TaskMarker' && mode === 'full' && node.from >= from && node.to <= to) {
+      if (node.name === 'TaskMarker' && isFull && node.from >= from && node.to <= to) {
         const raw = state.doc.sliceString(node.from, node.to)
         ranges.push(
           Decoration.replace({
@@ -385,7 +391,7 @@ export function buildDecorations(
 
       // Диаграммы (§4.1.3): fence с языком mermaid вне активной строки
       // заменяется на SVG-виджет; исходник правится на активной строке.
-      if (node.name === 'FencedCode' && !active && mode === 'full' && node.from >= from && node.to <= to) {
+      if (node.name === 'FencedCode' && (!active || mode === 'view') && isFull && node.from >= from && node.to <= to) {
         const info = node.node.getChild('CodeInfo')
         const lang = info ? state.doc.sliceString(info.from, info.to).trim().toLowerCase() : ''
         if (isRenderableDiagram(lang)) {
@@ -406,7 +412,7 @@ export function buildDecorations(
 
       // Локальную картинку показываем как <img>. На строке с курсором и в
       // режиме исходника остаётся обычная разметка — её можно править.
-      if (node.name === 'Image' && !active && mode === 'full' && node.from >= from && node.to <= to) {
+      if (node.name === 'Image' && (!active || mode === 'view') && isFull && node.from >= from && node.to <= to) {
         const parts = imageParts(state, node.node)
         const url = parts ? resolveImageUrl(parts.target) : null
         if (parts && url) {
@@ -439,7 +445,7 @@ export function buildDecorations(
           const hideFrom = Math.max(from, rawFrom)
           const hideTo = Math.min(to, rawTo)
           if (hideTo <= hideFrom) continue
-          if (active) {
+          if (active && mode !== 'view') {
             ranges.push(
               Decoration.mark({ class: `${className} cm-mark-active` }).range(hideFrom, hideTo)
             )
@@ -456,7 +462,7 @@ export function buildDecorations(
       if (node.to - node.from > MAX_INLINE_MARK_LENGTH) return
 
       const className = MARK_CLASSES[node.name] ?? 'cm-mark'
-      if (active) {
+      if (active && mode !== 'view') {
         ranges.push(Decoration.mark({ class: `${className} cm-mark-active` }).range(node.from, node.to))
       } else if (mode === 'no-replace') {
         // Маркер остаётся в раскладке: так видно, сколько стоит именно скрытие

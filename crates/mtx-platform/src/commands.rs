@@ -289,11 +289,6 @@ pub const GROUPS: &[Group] = &[
                 "Боковая панель",
                 Some((CTRL_SHIFT, Code::KeyB)),
             ),
-            cmd(
-                "view.source",
-                "Режим исходника",
-                Some((Modifiers::CONTROL, Code::KeyE)),
-            ),
             cmd("view.tabs", "Строка вкладок", None),
             cmd("view.outline", "Outline", None),
             None,

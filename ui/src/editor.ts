@@ -61,7 +61,7 @@ export interface EditorHandle {
   /** Когда подсветка подключилась (для меток спайка). */
   languageReady: Promise<void>
   /** Включить или выключить WYSIWYG-декорации для текущего состояния. */
-  setDecorations(enabled: boolean, compartment?: Compartment): void
+  setDecorations(enabled: boolean, mode: DecorationMode, compartment?: Compartment): void
   /** Переключить режимы §4.3 (read-only, focus, typewriter). */
   setModes(next: ViewModes, compartment?: Compartment): void
 }
@@ -219,10 +219,10 @@ export function createEditor({
     done = resolve
   })
 
-  const setDecorations = (enabled: boolean, compartment?: Compartment): void => {
+  const setDecorations = (enabled: boolean, decoration: DecorationMode, compartment?: Compartment): void => {
     view.dispatch({
       effects: (compartment ?? mode).reconfigure(
-        decorationExtensions(enabled, decorationMode)
+        decorationExtensions(enabled, decoration)
       )
     })
   }
@@ -236,7 +236,7 @@ export function createEditor({
 
   const enableLanguage = (): void => {
     view.dispatch({ effects: language.reconfigure([markdown({ extensions: MARKTEXT_INLINE })]) })
-    setDecorations(decorations)
+    setDecorations(decorations, decorationMode)
     done()
   }
 

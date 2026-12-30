@@ -157,6 +157,37 @@ describe('активная строка', () => {
   })
 })
 
+/** Скрытые (point) диапазоны для документа и позиции курсора в заданном режиме. */
+function hiddenAt(doc: string, cursor: number, mode: 'full' | 'view'): [number, number][] {
+  const set = buildDecorations(makeState(doc, cursor), undefined, mode)
+  const out: [number, number][] = []
+  const iter = set.iter()
+  while (iter.value) {
+    if (iter.value.point) out.push([iter.from, iter.to])
+    iter.next()
+  }
+  return out
+}
+
+describe('режим view (§4.3): просмотр без символов разметки', () => {
+  it('прячет маркер заголовка, даже если курсор стоит на этой строке', () => {
+    const doc = '### Заголовок'
+    // HeaderMark покрывает только хэши (`###`), пробел остаётся в тексте.
+    const marker = '###'
+    expect(hiddenAt(doc, 0, 'view').some(([from, to]) => doc.slice(from, to) === marker)).toBe(true)
+    expect(hiddenAt(doc, 0, 'full').some(([from, to]) => doc.slice(from, to) === marker)).toBe(false)
+  })
+
+  it('прячет маркеры жирного на строке курсора, которые view не трогает', () => {
+    const doc = '**жирный**'
+    const open = hiddenAt(doc, 0, 'view').flatMap(
+      ([from, to]) => (doc.slice(from, to) === '**' ? [doc.slice(from, to)] : [])
+    )
+    expect(open).toHaveLength(2)
+    expect(hiddenAt(doc, 0, 'full').filter(([from, to]) => doc.slice(from, to) === '**')).toHaveLength(0)
+  })
+})
+
 /** Не-точечные (mark) декорации: класс и покрытый текст. */
 function markClasses(doc: string, cursorLine = 1) {
   const set = buildDecorations(makeState(doc, cursorLine))

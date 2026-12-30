@@ -154,7 +154,6 @@ interface Tab {
   modes: Compartment
   /** Режимы вкладки: только чтение, focus, typewriter. */
   viewModes: ViewModes
-  sourceMode: boolean
   /** Закреплённая вкладка: стоит в начале полосы и не закрывается случайно. */
   pinned: boolean
   scrollTop: number
@@ -283,7 +282,6 @@ function boot(): void {
     decorations: initialDocument.decorations,
     modes: initialDocument.modes,
     viewModes: { ...DEFAULT_MODES },
-    sourceMode: false,
     pinned: false,
     scrollTop: 0,
     initial: true,
@@ -387,12 +385,23 @@ function boot(): void {
   }
 
   /**
+   * Декорации вкладки (§4.3): в просмотре (readOnly) прячется вся разметка —
+   * ни одного символа; при правке декораций нет — видны все символы
+   * форматирования. Определяется только состоянием просмотра; «Сменить
+   * режим» больше нет, редактирование и есть разметка.
+   */
+  const applyDecorations = (tab: Tab): void => {
+    if (tab !== active) return
+    editor.setDecorations(tab.viewModes.readOnly, 'view', tab.decorations)
+  }
+
+  /**
    * Картинки резолвятся относительно каталога активной вкладки. После смены
    * пути перестраиваем декорации: виджеты уже созданы со старым base path.
    */
   const repath = (tab: Tab): void => {
     setDocumentPath(tab.path)
-    if (tab === active) editor.setDecorations(!tab.sourceMode, tab.decorations)
+    applyDecorations(tab)
   }
 
   interface TabDrag {
@@ -531,11 +540,7 @@ function boot(): void {
       menuButton(tab.pinned ? 'Открепить' : 'Закрепить', () => togglePin(tab)),
       menuButton('Скопировать путь', () => void copyPath(tab), !tab.path),
       menuButton('Показать в проводнике', () => void reveal(tab), !tab.path),
-      menuButton('Переименовать…', () => openRename(tab)),
-      menuButton(tab.sourceMode ? 'Вернуть разметку' : 'Сменить режим', () => {
-        if (tab !== active) switchTo(tab)
-        toggleSource()
-      })
+      menuButton('Переименовать…', () => openRename(tab))
     )
     tabMenu.hidden = false
     placeMenu(tabMenu, x, y)
@@ -575,13 +580,13 @@ function boot(): void {
     active = tab
     editor.view.setState(tab.state)
     setDocumentPath(tab.path)
-    editor.setDecorations(!tab.sourceMode, tab.decorations)
+    applyDecorations(tab)
     editor.setModes(tab.viewModes, tab.modes)
     editor.view.scrollDOM.scrollTop = tab.scrollTop
     renderTabs()
     renderOutline()
     updateTitle()
-    showStatus(tab.sourceMode ? 'исходник' : 'готов')
+    showStatus(tab.viewModes.readOnly ? 'только чтение' : 'готов')
     editor.view.focus()
     scheduleSpelling()
     scheduleSessionSave()
@@ -734,7 +739,6 @@ function boot(): void {
         text: tab.state.doc.toString(),
         dirty: tab.dirty,
         pinned: tab.pinned,
-        sourceMode: tab.sourceMode,
         viewModes: tab.viewModes
       }))
     }
@@ -766,7 +770,6 @@ function boot(): void {
       decorations: null as unknown as Compartment,
       modes: null as unknown as Compartment,
       viewModes: { ...DEFAULT_MODES },
-      sourceMode: false,
       pinned: false,
       scrollTop: 0,
       initial: false,
@@ -1883,19 +1886,12 @@ function boot(): void {
     }
   }
 
-  const toggleSource = (): void => {
-    if (!active) return
-    active.sourceMode = !active.sourceMode
-    editor.setDecorations(!active.sourceMode, active.decorations)
-    showStatus(active.sourceMode ? 'исходник' : 'готов')
-    editor.view.focus()
-  }
-
   /** Применяет режимы §4.3 к активной вкладке и сохраняет их в снимке сессии. */
   const applyViewModes = (patch: Partial<ViewModes>): void => {
     if (!active) return
     active.viewModes = { ...active.viewModes, ...patch }
     editor.setModes(active.viewModes, active.modes)
+    applyDecorations(active)
     const labels: string[] = []
     if (active.viewModes.readOnly) labels.push('только чтение')
     if (active.viewModes.focus) labels.push('focus')
@@ -2956,7 +2952,6 @@ function boot(): void {
       case 'table.column.right': applyTable((state, line, column) => insertColumnRight(state, line, column)); break
       case 'table.column.delete': applyTable((state, line, column) => deleteColumn(state, line, column)); break
       case 'table.align': applyTableAlignment(); break
-      case 'view.source': toggleSource(); break
       case 'view.readOnly': toggleReadOnly(); break
       case 'view.focus': toggleFocus(); break
       case 'view.typewriter': toggleTypewriter(); break
@@ -3378,7 +3373,6 @@ function boot(): void {
       })
       tab.dirty = Boolean(item.dirty)
       tab.pinned = Boolean(item.pinned)
-      tab.sourceMode = Boolean(item.sourceMode)
       const savedModes = item.viewModes as Partial<ViewModes> | undefined
       tab.viewModes = {
         readOnly: Boolean(savedModes?.readOnly),
@@ -3418,7 +3412,6 @@ function boot(): void {
     tab.name = basename(dropped.path)
     tab.dirty = false
     tab.initial = false
-    tab.sourceMode = false
     tab.scrollTop = 0
     tab.state = document.state
     tab.decorations = document.decorations
