@@ -134,7 +134,7 @@ const SAMPLE = [
   '- Вкладки: Ctrl+T, Ctrl+W, Ctrl+Tab, Ctrl+1…9',
   '- Нативное меню: Файл, Правка, Абзац, Форматирование',
   '',
-  '> Кнопка режимов справа переключает Редактирование / Чтение / Фокус.',
+  '> Кнопка режимов справа переключает Чтение / Редактирование / Фокус.',
   '',
   'Начните печатать…',
   ''
@@ -1909,8 +1909,9 @@ function boot(): void {
   const toggleFocus = (): void => applyViewModes({ focus: !active?.viewModes.focus })
   const toggleTypewriter = (): void => applyViewModes({ typewriter: !active?.viewModes.typewriter })
 
-  // Кнопка режимов (§4.3): цикл Редактирование → Чтение → Фокус. Иконки
-  // копируют паттерн Obsidian — одна кнопка, клик переключает состояние.
+  // Кнопка режимов (§4.3): цикл Чтение → Редактирование → Фокус, по
+  // умолчанию — чтение. Иконки копируют паттерн Obsidian — одна кнопка,
+  // клик переключает состояние.
   const modeBtn = document.getElementById('mode-btn')
   const MODE_ICON: Record<string, string> = {
     editing:
@@ -1920,7 +1921,7 @@ function boot(): void {
     focus:
       '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7"/></svg>'
   }
-  const MODE_STATES: Array<'editing' | 'reading' | 'focus'> = ['editing', 'reading', 'focus']
+  const MODE_STATES: Array<'editing' | 'reading' | 'focus'> = ['reading', 'editing', 'focus']
   let modeIndex = 0
   const applyMode = (mode: 'editing' | 'reading' | 'focus'): void => {
     if (!modeBtn) return
@@ -1936,7 +1937,7 @@ function boot(): void {
     modeIndex = (modeIndex + 1) % MODE_STATES.length
     applyMode(MODE_STATES[modeIndex])
   })
-  applyMode('editing')
+  applyMode(MODE_STATES[modeIndex])
 
   // ---- Поиск и замена по документу (FR-SEARCH-1) ----
 
