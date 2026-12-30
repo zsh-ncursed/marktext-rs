@@ -368,5 +368,18 @@
   "toast.saveFailed": "Failed to save",
   "toast.exportFailed": "Export failed",
   "toast.externalChange": "File changed on disk:",
-  "toast.reloadFailed": "Failed to reload"
+  "toast.reloadFailed": "Failed to reload",
+  "about.title": "About",
+  "about.close": "Done",
+  "about.coreVersion": "Core version (Rust)",
+  "about.os": "OS",
+  "about.engine": "WebView engine",
+  "about.engineVersion": "Engine version",
+  "about.ipcSchema": "IPC schema version",
+  "about.theme": "Theme",
+  "about.language": "Language",
+  "about.configPath": "Settings path",
+  "about.licenseNote": "Rust core (MIT), TypeScript UI in the system WebView.",
+  "about.openLogs": "Open configuration folder",
+  "about.repository": "Repository"
 }

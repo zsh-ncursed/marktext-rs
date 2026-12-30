@@ -227,18 +227,11 @@ impl Host {
         self.window.set_title(&format!("{name}{dot} — marktext-rs"));
     }
 
-    /// Диалог «О программе».
+    /// Диалог «О программе» (§7.9) показывает интерфейс: версии и пути
+    /// собирает `sys.diagnostics`, нативный AboutDialog не умеет кнопок
+    /// «Открыть папку логов» и ссылок на репозиторий.
     fn about(&self) {
-        let dialog = gtk::AboutDialog::new();
-        dialog.set_program_name("marktext-rs");
-        dialog.set_version(Some(env!("CARGO_PKG_VERSION")));
-        dialog.set_comments(Some(
-            "Редактор Markdown: ядро на Rust, интерфейс на TypeScript в системном WebView.",
-        ));
-        dialog.set_license_type(gtk::License::MitX11);
-        dialog.set_transient_for(Some(&self.window));
-        dialog.run();
-        dialog.close();
+        self.push(&Event::command_execute("help.about"));
     }
 
     /// Три варианта закрытия вкладки с несохранёнными правками (§4.5).
@@ -974,6 +967,48 @@ impl Host {
                 Ok(()) => Reply::ok(id, json!({})),
                 Err(reply) => reply,
             },
+            // Диагностика «О программе» (§7.9): версии, движок WebView,
+            // активная тема, пути настроек. Журнал у приложения — stderr
+            // (systemd-journald при запуске из .desktop), отдельного каталога
+            // логов нет, поэтому UI показывает путь конфигурации.
+            Kind::SysDiagnostics => {
+                // «Mozilla/5.0 … WebKitGTK/2.48.1 …» — тип движка и его версия
+                // одной строкой; user agent доступен только у живого WebView.
+                let engine = self
+                    .webview
+                    .borrow()
+                    .as_ref()
+                    .and_then(|view| {
+                        use wry::WebViewExtUnix as _;
+                        view.webview().settings().and_then(|settings| {
+                            // Свойство вместо SettingsExt::user_agent: тот
+                            // же GString без доптрейта.
+                            settings.property::<Option<String>>("user-agent")
+                        })
+                    })
+                    .unwrap_or_else(|| wry::webview_version().unwrap_or_default());
+                Reply::ok(
+                    id,
+                    json!({
+                        "appVersion": env!("CARGO_PKG_VERSION"),
+                        "coreVersion": env!("CARGO_PKG_VERSION"),
+                        "os": format!("{} {}", std::env::consts::OS, std::env::consts::ARCH),
+                        "engine": engine,
+                        "engineVersion": wry::webview_version().unwrap_or_default(),
+                        "ipcSchema": mtx_ipc::SCHEMA_VERSION,
+                        "theme": self.settings.borrow().get_str("theme"),
+                        "language": self.settings.borrow().get_str("language"),
+                        "configPath": crate::geometry::path()
+                            .map(|path| {
+                                path.with_file_name("preferences.json")
+                                    .display()
+                                    .to_string()
+                            })
+                            .unwrap_or_default(),
+                        "repository": "https://github.com/zsh-ncursed/marktext-rs",
+                    }),
+                )
+            }
             Kind::CommandsCatalog => {
                 let language =
                     crate::locales::normalize(Some(&self.settings.borrow().get_str("language")));

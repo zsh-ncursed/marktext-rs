@@ -18,6 +18,11 @@ pub struct Request {
     pub params: Value,
 }
 
+/// Версия схемы протокола (§5.5): вшита в обе стороны — ядро отдаёт её в
+/// `sys.diagnostics`, интерфейс показывает в «О программе». Меняется при
+/// любом несовместимом изменении набора методов или форматов.
+pub const SCHEMA_VERSION: u32 = 1;
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Reply {
     pub id: u64,
@@ -307,6 +312,8 @@ pub enum Kind {
     },
     /// Каталог команд для палитры (§7.5): подписи, группы и сочетания.
     CommandsCatalog,
+    /// Диагностика для «О программе» (§7.9): версии, движок, пути.
+    SysDiagnostics,
     /// Каталог локалей интерфейса (§4.11): UI запрашивает его при старте и
     /// при смене языка, чтобы применить тексты без перезапуска.
     LocaleCatalog {
@@ -694,6 +701,7 @@ pub fn parse(raw: &str) -> Parsed {
             payload: request.params.clone(),
         },
         "commands.catalog" => Kind::CommandsCatalog,
+        "sys.diagnostics" => Kind::SysDiagnostics,
         "ui.locale" => Kind::LocaleCatalog {
             language: optional_text(&request.params, "language"),
         },
@@ -941,6 +949,15 @@ mod tests {
             panic!("ожидалась команда");
         };
         assert_eq!(command.kind, Kind::ThemeList);
+    }
+
+    #[test]
+    fn parses_sys_diagnostics() {
+        let Parsed::Command(command) = parse(r#"{"id":9,"method":"sys.diagnostics"}"#) else {
+            panic!("ожидалась команда");
+        };
+        assert_eq!(command.id, 9);
+        assert_eq!(command.kind, Kind::SysDiagnostics);
     }
 
     #[test]

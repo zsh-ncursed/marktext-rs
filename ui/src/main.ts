@@ -1090,6 +1090,81 @@ function boot(): void {
     showStatus(`${t('status.exported')}: ${basename(path)}`)
   }
 
+  // ---- «О программе» (§7.9): диагностика и ссылки ----
+  const aboutDialog = document.getElementById('about')
+  const aboutFacts = document.getElementById('about-facts')
+
+  /** Подписи фактов диагностики: ключ ядра → строка локали. */
+  const ABOUT_FACT_LABELS: Array<[string, string]> = [
+    ['coreVersion', 'about.coreVersion'],
+    ['os', 'about.os'],
+    ['engine', 'about.engine'],
+    ['engineVersion', 'about.engineVersion'],
+    ['ipcSchema', 'about.ipcSchema'],
+    ['theme', 'about.theme'],
+    ['language', 'about.language'],
+    ['configPath', 'about.configPath']
+  ]
+
+  const closeAbout = (): void => {
+    if (aboutDialog) aboutDialog.hidden = true
+    editor.view.focus()
+  }
+
+  const openAbout = async (): Promise<void> => {
+    if (!aboutDialog || !aboutFacts) return
+    const reply = await send('sys.diagnostics')
+    if (reply.error || !reply.ok) {
+      showStatus(describe(reply))
+      return
+    }
+    const facts = reply.ok as Record<string, unknown>
+    const version = document.getElementById('about-version')
+    if (version) version.textContent = String(facts.appVersion ?? '')
+    aboutFacts.replaceChildren(
+      ...ABOUT_FACT_LABELS.filter(([key]) => facts[key] !== '' && facts[key] != null).map(
+        ([key, label]) => {
+          const row = document.createElement('div')
+          const dt = document.createElement('dt')
+          dt.textContent = t(label)
+          const dd = document.createElement('dd')
+          dd.textContent = String(facts[key])
+          row.append(dt, dd)
+          return row
+        }
+      )
+    )
+    aboutDialog.hidden = false
+  }
+
+  document.getElementById('about-close')?.addEventListener('click', closeAbout)
+  document.getElementById('about-done')?.addEventListener('click', closeAbout)
+  aboutDialog?.addEventListener('mousedown', event => {
+    if (event.target === aboutDialog) closeAbout()
+  })
+  document.getElementById('about-logs')?.addEventListener('click', () => {
+    void (async () => {
+      const reply = await send('sys.diagnostics')
+      const configPath = String(reply.ok?.configPath ?? '')
+      if (configPath.length === 0) return
+      // Журнал приложения — stderr (journald под .desktop); открываем каталог
+      // конфигурации, где лежат preferences/session/window.
+      void send('file.reveal', { path: configPath }).then(r => {
+        if (r.error) showStatus(describe(r))
+      })
+    })()
+  })
+  document.getElementById('about-repo')?.addEventListener('click', () => {
+    void (async () => {
+      const reply = await send('sys.diagnostics')
+      const url = String(reply.ok?.repository ?? '')
+      if (url.length === 0) return
+      void send('app.openUrl', { url }).then(r => {
+        if (r.error) showStatus(describe(r))
+      })
+    })()
+  })
+
   // ---- Настройки (§4.9, §7.6): окно, схема и применение без перезапуска ----
   const settingsDialog = document.getElementById('settings')
   const settingsFieldsHost = document.getElementById('settings-fields')
@@ -2828,6 +2903,7 @@ function boot(): void {
       case 'export.pdf': openExportDialog('pdf'); break
       case 'file.print': void printDocument(); break
       case 'file.settings': void openSettings(); break
+      case 'help.about': void openAbout(); break
       case 'app.closeRequested': void requestCloseWindow(); break
       case 'app.quit': void requestQuitApp(); break
       case 'edit.undo': undo(editor.view); editor.view.focus(); break
