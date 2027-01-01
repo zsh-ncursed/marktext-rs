@@ -2972,22 +2972,6 @@ function boot(): void {
       case 'theme.light': applyTheme('light'); savePrefs({ theme: 'light' }); break
       case 'theme.dark': applyTheme('dark'); savePrefs({ theme: 'dark' }); break
       case 'theme.system': applyTheme('system'); savePrefs({ theme: 'system' }); break
-      case 'language.ru':
-      case 'language.en': {
-        const language = id.slice('language.'.length)
-        savePrefs({ language })
-        // Новый каталог применяется сразу; пункты нативного меню — при запуске.
-        void send('ui.locale', { language }).then(reply => {
-          if (!reply.error && reply.ok) {
-            const payload = reply.ok as { language: string; strings: Record<string, string> }
-            applyLocale(payload.language, payload.strings)
-            // Подписи сочетаний переведены каталогом — таблица строится заново.
-            void loadCatalog().then(rebuildShortcutMap)
-            showStatus(t('status.langChanged'))
-          }
-        })
-        break
-      }
       case 'window.new': void send('window.new', { paths: [] }); break
       case 'window.close': void requestCloseWindow(); break
       default:
@@ -2995,6 +2979,19 @@ function boot(): void {
           // Любая из встроенных тем (§4.10): остальные 33 идут сюда.
           applyTheme(id.slice('theme.'.length))
           savePrefs({ theme: id.slice('theme.'.length) })
+        } else if (/^language\./.test(id)) {
+          const language = id.slice('language.'.length)
+          savePrefs({ language })
+          // Новый каталог применяется сразу; пункты нативного меню — при запуске.
+          void send('ui.locale', { language }).then(reply => {
+            if (!reply.error && reply.ok) {
+              const payload = reply.ok as { language: string; strings: Record<string, string> }
+              applyLocale(payload.language, payload.strings)
+              // Подписи сочетаний переведены каталогом — таблица строится заново.
+              void loadCatalog().then(rebuildShortcutMap)
+              showStatus(t('status.langChanged'))
+            }
+          })
         } else {
           log(`неизвестная команда: ${id}`)
         }

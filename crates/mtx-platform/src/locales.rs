@@ -10,11 +10,38 @@ use std::sync::OnceLock;
 use serde_json::Value;
 
 /// Доступные языки и их самоназвания (для пункта меню «Язык»).
-pub const LANGUAGES: &[(&str, &str)] = &[("ru", "Русский"), ("en", "English")];
+pub const LANGUAGES: &[(&str, &str)] = &[
+    ("ru", "Русский"),
+    ("en", "English"),
+    ("de", "Deutsch"),
+    ("es", "Español"),
+    ("fr", "Français"),
+    ("it", "Italiano"),
+    ("ja", "日本語"),
+    ("ko", "한국어"),
+    ("nl", "Nederlands"),
+    ("pl", "Polski"),
+    ("pt", "Português"),
+    ("tr", "Türkçe"),
+    ("zh-CN", "简体中文"),
+    ("zh-TW", "繁體中文"),
+];
 
 const FILES: &[(&str, &str)] = &[
     ("ru", include_str!("../../../resources/locales/ru.json")),
     ("en", include_str!("../../../resources/locales/en.json")),
+    ("de", include_str!("../../../resources/locales/de.json")),
+    ("es", include_str!("../../../resources/locales/es.json")),
+    ("fr", include_str!("../../../resources/locales/fr.json")),
+    ("it", include_str!("../../../resources/locales/it.json")),
+    ("ja", include_str!("../../../resources/locales/ja.json")),
+    ("ko", include_str!("../../../resources/locales/ko.json")),
+    ("nl", include_str!("../../../resources/locales/nl.json")),
+    ("pl", include_str!("../../../resources/locales/pl.json")),
+    ("pt", include_str!("../../../resources/locales/pt.json")),
+    ("tr", include_str!("../../../resources/locales/tr.json")),
+    ("zh-CN", include_str!("../../../resources/locales/zh-CN.json")),
+    ("zh-TW", include_str!("../../../resources/locales/zh-TW.json")),
 ];
 
 struct Catalog {

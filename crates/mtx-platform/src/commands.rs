@@ -319,6 +319,18 @@ pub const GROUPS: &[Group] = &[
         entries: &[
             cmd("language.ru", "Русский", None),
             cmd("language.en", "English", None),
+            cmd("language.de", "Deutsch", None),
+            cmd("language.es", "Español", None),
+            cmd("language.fr", "Français", None),
+            cmd("language.it", "Italiano", None),
+            cmd("language.ja", "日本語", None),
+            cmd("language.ko", "한국어", None),
+            cmd("language.nl", "Nederlands", None),
+            cmd("language.pl", "Polski", None),
+            cmd("language.pt", "Português", None),
+            cmd("language.tr", "Türkçe", None),
+            cmd("language.zh-CN", "简体中文", None),
+            cmd("language.zh-TW", "繁體中文", None),
         ],
     },
 ];

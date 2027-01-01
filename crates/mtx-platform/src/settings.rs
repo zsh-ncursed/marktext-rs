@@ -133,7 +133,22 @@ pub const SCHEMA: &[KeyDef] = &[
     key(
         "language",
         "general",
-        Kind::Choice(&["ru", "en"]),
+        Kind::Choice(&[
+            "ru",
+            "en",
+            "de",
+            "es",
+            "fr",
+            "it",
+            "ja",
+            "ko",
+            "nl",
+            "pl",
+            "pt",
+            "tr",
+            "zh-CN",
+            "zh-TW",
+        ]),
         Default::Text("ru"),
     ),
     key(
