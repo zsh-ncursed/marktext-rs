@@ -40,8 +40,14 @@ const FILES: &[(&str, &str)] = &[
     ("pl", include_str!("../../../resources/locales/pl.json")),
     ("pt", include_str!("../../../resources/locales/pt.json")),
     ("tr", include_str!("../../../resources/locales/tr.json")),
-    ("zh-CN", include_str!("../../../resources/locales/zh-CN.json")),
-    ("zh-TW", include_str!("../../../resources/locales/zh-TW.json")),
+    (
+        "zh-CN",
+        include_str!("../../../resources/locales/zh-CN.json"),
+    ),
+    (
+        "zh-TW",
+        include_str!("../../../resources/locales/zh-TW.json"),
+    ),
 ];
 
 struct Catalog {
